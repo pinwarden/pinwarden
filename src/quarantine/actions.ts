@@ -55,27 +55,51 @@ function moveDirAtomicOrCopy(srcDir: string, destDir: string): void {
   }
 }
 
+function isEnvPlaceholder(value: unknown): boolean {
+  return typeof value === "string" && /^(?:[A-Za-z]+\s+)?\$\{env:[^}]+\}$/.test(value.trim());
+}
+
+function redactRecordLiterals(
+  obj: unknown,
+): { redacted: Record<string, unknown>; redactedKeys: string[] } | undefined {
+  if (typeof obj !== "object" || obj === null || Array.isArray(obj)) {
+    return undefined;
+  }
+  const copy: Record<string, unknown> = {};
+  const redactedKeys: string[] = [];
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (isEnvPlaceholder(v)) {
+      copy[k] = v;
+    } else {
+      copy[k] = "__PINWARDEN_REDACTED__";
+      redactedKeys.push(k);
+    }
+  }
+  return { redacted: copy, redactedKeys: redactedKeys.sort() };
+}
+
 function redactMcpEntry(entry: Record<string, unknown>): {
   redacted: Record<string, unknown>;
-  redactedKeys: string[];
+  redactedEnvKeys: string[];
+  redactedHeaderKeys: string[];
 } {
   const copy: Record<string, unknown> = { ...entry };
-  const redactedKeys: string[] = [];
 
-  if (typeof entry.env === "object" && entry.env !== null && !Array.isArray(entry.env)) {
-    const envCopy: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(entry.env as Record<string, unknown>)) {
-      if (typeof v === "string" && /^\$\{env:[^}]+\}$/.test(v)) {
-        envCopy[k] = v;
-      } else {
-        envCopy[k] = "__PINWARDEN_REDACTED__";
-        redactedKeys.push(k);
-      }
-    }
-    copy.env = envCopy;
+  const envRes = redactRecordLiterals(entry.env);
+  if (envRes) {
+    copy.env = envRes.redacted;
   }
 
-  return { redacted: copy, redactedKeys: redactedKeys.sort() };
+  const headerRes = redactRecordLiterals(entry.headers);
+  if (headerRes) {
+    copy.headers = headerRes.redacted;
+  }
+
+  return {
+    redacted: copy,
+    redactedEnvKeys: envRes?.redactedKeys ?? [],
+    redactedHeaderKeys: headerRes?.redactedKeys ?? [],
+  };
 }
 
 function setCodexMcpEnabled(
@@ -361,7 +385,9 @@ export function quarantineItem(
       };
     }
 
-    const { redacted, redactedKeys } = redactMcpEntry(rawServer as Record<string, unknown>);
+    const { redacted, redactedEnvKeys, redactedHeaderKeys } = redactMcpEntry(
+      rawServer as Record<string, unknown>,
+    );
     const nextServers = { ...mcpServers };
     delete nextServers[item.name];
     parsed.value.mcpServers = nextServers;
@@ -376,7 +402,8 @@ export function quarantineItem(
       originalPath: configPath,
       configPath,
       backedUpEntry: redacted,
-      redactedEnvKeys: redactedKeys,
+      redactedEnvKeys,
+      redactedHeaderKeys,
       contentHash: locked.contentHash,
       permissionHash: locked.permissionHash,
       reason: ctx.reason,
@@ -387,18 +414,24 @@ export function quarantineItem(
     writeQuarantineManifest(manifestPath, manifestRes.manifest);
     writeFileAtomic(configPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
 
+    const warnings: string[] = [];
+    if (redactedEnvKeys.length > 0) {
+      warnings.push(
+        `Literal env value(s) for [${redactedEnvKeys.join(", ")}] were redacted in quarantine manifest.`,
+      );
+    }
+    if (redactedHeaderKeys.length > 0) {
+      warnings.push(
+        `Literal header value(s) for [${redactedHeaderKeys.join(", ")}] were redacted in quarantine manifest.`,
+      );
+    }
+
     return {
       ok: true,
       exitCode: EXIT_CODES.CLEAN,
-      message: `Quarantined Cursor MCP server "${item.name}" (backed up with env values redacted) from ${configPath}`,
+      message: `Quarantined Cursor MCP server "${item.name}" (backed up with env/header values redacted) from ${configPath}`,
       entry,
-      ...(redactedKeys.length > 0
-        ? {
-            warnings: [
-              `Literal env value(s) for [${redactedKeys.join(", ")}] were redacted in quarantine manifest.`,
-            ],
-          }
-        : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 
@@ -546,6 +579,11 @@ export function restoreItem(
     if (entry.redactedEnvKeys && entry.redactedEnvKeys.length > 0) {
       warnings.push(
         `Restored "${entry.name}"; literal env value(s) for [${entry.redactedEnvKeys.join(", ")}] were redacted during quarantine and must be re-entered (or use \${env:KEY}).`,
+      );
+    }
+    if (entry.redactedHeaderKeys && entry.redactedHeaderKeys.length > 0) {
+      warnings.push(
+        `Restored "${entry.name}"; literal header value(s) for [${entry.redactedHeaderKeys.join(", ")}] were redacted during quarantine and must be re-entered (or use \${env:KEY}).`,
       );
     }
   }

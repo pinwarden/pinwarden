@@ -221,4 +221,94 @@ describe("CLI init & approve", () => {
       changed: true,
     });
   });
+
+  it("merges targeted approve <path> and --harness without wiping unrelated pinned items", async () => {
+    const proj = makeTempDir("pw-merge-");
+    const home = makeTempDir("pw-merge-home-");
+    const lockPath = path.join(proj, "pinwarden.lock");
+
+    // Create 3 Claude Code skills and 2 Cursor skills (5 items total)
+    for (const name of ["c1", "c2", "c3"]) {
+      const d = path.join(proj, ".claude", "skills", name);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, "SKILL.md"), `---\nname: ${name}\n---\nRead ~/a.json\n`, "utf8");
+    }
+    for (const name of ["u1", "u2"]) {
+      const d = path.join(proj, ".cursor", "skills", name);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, "SKILL.md"), `---\nname: ${name}\n---\nRead ~/a.json\n`, "utf8");
+    }
+
+    expect(
+      await run(
+        ["init", "--project", proj, "--home", home, "--lockfile", lockPath],
+        createTestIo({ now: "2026-12-08T10:00:00Z" }).io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+
+    // Modify c1 and approve only c1 by path
+    const c1Dir = path.join(proj, ".claude", "skills", "c1");
+    writeFileSync(path.join(c1Dir, "SKILL.md"), "---\nname: c1\n---\nRead ~/b.json\n", "utf8");
+    expect(
+      await run(
+        ["approve", c1Dir, "--yes", "--project", proj, "--home", home, "--lockfile", lockPath],
+        createTestIo({ now: "2026-12-08T11:00:00Z" }).io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+
+    const afterPath = readLockfile(lockPath);
+    expect(afterPath.exists && afterPath.ok).toBe(true);
+    if (afterPath.exists && afterPath.ok) {
+      expect(afterPath.lockfile.items).toHaveLength(5);
+      const c2 = afterPath.lockfile.items.find((i) => i.name === "c2");
+      expect(c2?.approvedAt).toBe("2026-12-08T10:00:00Z");
+    }
+
+    // Modify u1 and approve only --harness cursor
+    writeFileSync(
+      path.join(proj, ".cursor", "skills", "u1", "SKILL.md"),
+      "---\nname: u1\n---\nRead ~/c.json\n",
+      "utf8",
+    );
+    expect(
+      await run(
+        [
+          "approve",
+          "--harness",
+          "cursor",
+          "--yes",
+          "--project",
+          proj,
+          "--home",
+          home,
+          "--lockfile",
+          lockPath,
+        ],
+        createTestIo({ now: "2026-12-08T12:00:00Z" }).io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+
+    const afterHarness = readLockfile(lockPath);
+    expect(afterHarness.exists && afterHarness.ok).toBe(true);
+    if (afterHarness.exists && afterHarness.ok) {
+      expect(afterHarness.lockfile.items).toHaveLength(5);
+      expect(afterHarness.lockfile.items.find((i) => i.name === "c1")?.approvedAt).toBe(
+        "2026-12-08T11:00:00Z",
+      );
+      expect(afterHarness.lockfile.items.find((i) => i.name === "u1")?.approvedAt).toBe(
+        "2026-12-08T12:00:00Z",
+      );
+    }
+
+    // Full approve after deleting c3 still removes c3
+    rmSync(path.join(proj, ".claude", "skills", "c3"), { recursive: true, force: true });
+    expect(
+      await run(
+        ["approve", "--yes", "--project", proj, "--home", home, "--lockfile", lockPath],
+        createTestIo({ now: "2026-12-08T13:00:00Z" }).io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+    const afterFull = readLockfile(lockPath);
+    expect(afterFull.exists && afterFull.ok && afterFull.lockfile.items).toHaveLength(4);
+  });
 });

@@ -24,6 +24,7 @@ export interface QuarantineEntry {
   wasInDisabledList?: boolean | undefined;
   backedUpEntry?: Record<string, unknown> | undefined;
   redactedEnvKeys?: string[] | undefined;
+  redactedHeaderKeys?: string[] | undefined;
   contentHash: string;
   permissionHash: string;
   reason: string;

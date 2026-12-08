@@ -228,6 +228,56 @@ describe("quarantine, restore, and doctor", () => {
     expect(rIo.getStdout()).toContain("redacted");
   });
 
+  it("redacts literal Authorization header in Cursor MCP manifest and warns on restore", async () => {
+    const curProj = makeTempDir("pw-q-hdr-");
+    const curHome = makeTempDir("pw-q-hdr-home-");
+    const headerSecret = "HEADER_SECRET_XYZ";
+    const envRef = `Bearer ${"$"}{env:KEEP_ME}`;
+    mkdirSync(path.join(curProj, ".cursor"), { recursive: true });
+    writeFileSync(
+      path.join(curProj, ".cursor", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "remote-mcp": {
+            url: "https://api.example.invalid/mcp",
+            headers: {
+              Authorization: `Bearer ${headerSecret}`,
+              "X-Ref": envRef,
+            },
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const qIo = createTestIo();
+    expect(
+      await run(
+        [
+          "quarantine",
+          "remote-mcp",
+          "--reason",
+          "hdr check",
+          "--project",
+          curProj,
+          "--home",
+          curHome,
+        ],
+        qIo.io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+    const manifestRaw = readFileSync(defaultManifestPath(curProj), "utf8");
+    expect(manifestRaw).not.toContain(headerSecret);
+    expect(manifestRaw).toContain(envRef);
+    expect(qIo.getStdout()).not.toContain(headerSecret);
+
+    const rIo = createTestIo();
+    expect(
+      await run(["restore", "remote-mcp", "--project", curProj, "--home", curHome], rIo.io),
+    ).toBe(EXIT_CODES.CLEAN);
+    expect(rIo.getStdout()).toContain("literal header value(s) for [Authorization]");
+  });
+
   it("refuses quarantine on malformed config without modifying bytes", async () => {
     const proj = makeTempDir("pw-q-badcfg-");
     const home = makeTempDir("pw-q-badcfg-home-");

@@ -216,8 +216,28 @@ export async function runInitOrApprove(
     a.flags.filter((f) => f.severity === "high").map((f) => ({ item: a.item, flag: f })),
   );
 
+  const isTargetedApprove =
+    mode === "approve" &&
+    existingLock !== undefined &&
+    (targetPath !== undefined || flags.harness !== undefined);
+
+  const isTargetedItem = (item: LockfileItem): boolean => {
+    if (targetPath !== undefined) {
+      return nextItems.some((n) => n.id === item.id);
+    }
+    if (flags.harness !== undefined) {
+      return item.harness === flags.harness;
+    }
+    return true;
+  };
+
   const existingItems = existingLock?.items ?? [];
-  const diff = compareLockfiles(existingItems, nextItems);
+  const existingForDiff = isTargetedApprove ? existingItems.filter(isTargetedItem) : existingItems;
+  const untouchedItems = isTargetedApprove
+    ? existingItems.filter((item) => !isTargetedItem(item))
+    : [];
+
+  const diff = compareLockfiles(existingForDiff, nextItems);
 
   if (
     mode === "approve" &&
@@ -310,12 +330,14 @@ export async function runInitOrApprove(
     })),
   ];
 
+  const mergedItems = sortLockItems([...untouchedItems, ...nextItems]);
+
   const lockfile: PinwardenLockfile = {
     lockfileVersion: LOCKFILE_VERSION,
     generatedBy: `pinwarden@${version}`,
     generatedAt: now,
     hashAlgorithm: "sha256",
-    items: nextItems,
+    items: mergedItems,
     history: appendHistory(existingLock?.history ?? [], newHistory),
   };
 
@@ -330,7 +352,7 @@ export async function runInitOrApprove(
           changed: true,
           lockfile: lockfilePath,
           summary: {
-            total: nextItems.length,
+            total: mergedItems.length,
             added: diff.added.length,
             removed: diff.removed.length,
             modified: diff.modified.length,
@@ -343,7 +365,7 @@ export async function runInitOrApprove(
       )}\n`,
     );
   } else {
-    io.stdout(`Pinned ${nextItems.length} item(s) to ${lockfilePath}\n`);
+    io.stdout(`Pinned ${mergedItems.length} item(s) to ${lockfilePath}\n`);
   }
 
   return EXIT_CODES.CLEAN;
