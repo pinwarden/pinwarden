@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { EXIT_CODES, type ExitCode } from "../core/index.js";
 import { parseArgs } from "./args.js";
+import { runBadge, runPrCommentFromReport } from "./ci.js";
 import { runInitOrApprove } from "./lock.js";
 import { runDoctor, runQuarantine, runRestore } from "./quarantine.js";
 import { runScan } from "./scan.js";
@@ -32,6 +33,7 @@ const COMMANDS: readonly { name: string; summary: string }[] = [
     name: "doctor",
     summary: "Check environment, lockfile, adapters, and quarantine state",
   },
+  { name: "badge", summary: "Generate a static SVG status badge from pinwarden.lock" },
   { name: "update", summary: "Migrate pinwarden.lock format version (not yet implemented)" },
 ];
 
@@ -150,6 +152,14 @@ export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Prom
 
   if (command === "doctor") {
     return runDoctor(parsed.flags, version, io);
+  }
+
+  if (command === "badge") {
+    return runBadge(parsed.flags, io);
+  }
+
+  if (command === "pr-comment") {
+    return runPrCommentFromReport(parsed.positionals[1], io);
   }
 
   if (UNIMPLEMENTED_COMMANDS.has(command)) {

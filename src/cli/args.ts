@@ -9,6 +9,7 @@ export interface ParsedFlags {
   allowContentChange: boolean;
   html?: string | undefined;
   lockfile?: string | undefined;
+  out?: string | undefined;
   reason?: string | undefined;
   until?: string | undefined;
   project?: string | undefined;
@@ -27,6 +28,7 @@ const VALUE_FLAGS = new Set([
   "--harness",
   "--html",
   "--lockfile",
+  "--out",
   "--reason",
   "--until",
 ]);
@@ -128,6 +130,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
         if (flagName === "--harness") flags.harness = val;
         if (flagName === "--html") flags.html = val;
         if (flagName === "--lockfile") flags.lockfile = val;
+        if (flagName === "--out") flags.out = val;
         if (flagName === "--reason") flags.reason = val;
         if (flagName === "--until") flags.until = val;
         continue;

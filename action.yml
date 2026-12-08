@@ -1,0 +1,120 @@
+name: Pinwarden Verify
+description: Verify Agent Skills and MCP server permissions against pinwarden.lock and comment permission diffs on PRs.
+
+inputs:
+  lockfile-path:
+    description: Path to pinwarden.lock
+    required: false
+    default: pinwarden.lock
+  project-path:
+    description: Project root directory to scan
+    required: false
+    default: .
+  fail-on-drift:
+    description: Fail the step if blocking or warning drift is detected (true/false)
+    required: false
+    default: "true"
+  allow-content-change:
+    description: Downgrade content-only changes to info instead of exit 1 (true/false)
+    required: false
+    default: "false"
+  comment-on-pr:
+    description: Post or update a sticky PR comment with permission diffs (requires pull-requests write)
+    required: false
+    default: "true"
+  pinwarden-version:
+    description: Pinned Pinwarden version (kept explicit; never floating latest)
+    required: false
+    default: "0.0.1"
+
+outputs:
+  drift-count:
+    description: Number of drifted items detected
+    value: ${{ steps.run-verify.outputs.drift-count }}
+  blocking-count:
+    description: Number of blocking drift items detected
+    value: ${{ steps.run-verify.outputs.blocking-count }}
+  exit-code:
+    description: Exit code from pinwarden verify
+    value: ${{ steps.run-verify.outputs.exit-code }}
+  report-json:
+    description: Path to the generated verify JSON report file
+    value: ${{ steps.run-verify.outputs.report-json }}
+
+# Recommended workflow permissions:
+#   permissions:
+#     contents: read
+#     pull-requests: write   # only needed when comment-on-pr is true
+
+runs:
+  using: composite
+  steps:
+    - name: Set up pnpm
+      uses: pnpm/action-setup@v6
+      with:
+        version: "12.18.0"
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: "24"
+
+    - name: Build Pinwarden from action source
+      if: ${{ !hashFiles(format('{0}/dist/cli/index.js', github.action_path)) }}
+      shell: bash
+      run: |
+        # Until pinwarden is published on npm, build from the checked-out action source.
+        # Switching to `npx --yes pinwarden@${{ inputs.pinwarden-version }}` later is a one-line change.
+        pnpm --dir "${{ github.action_path }}" install --frozen-lockfile
+        pnpm --dir "${{ github.action_path }}" build
+
+    - name: Run pinwarden verify
+      id: run-verify
+      shell: bash
+      run: |
+        set +e
+        LOCKFILE="${{ inputs.lockfile-path }}"
+        PROJECT="${{ inputs.project-path }}"
+        REPORT_FILE="${RUNNER_TEMP}/pinwarden-verify-report.json"
+
+        if [ ! -f "$LOCKFILE" ]; then
+          echo "::error::Missing lockfile at '$LOCKFILE'. Run 'pinwarden init' locally and commit pinwarden.lock."
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          echo "drift-count=0" >> "$GITHUB_OUTPUT"
+          echo "blocking-count=0" >> "$GITHUB_OUTPUT"
+          echo "report-json=$REPORT_FILE" >> "$GITHUB_OUTPUT"
+          exit 2
+        fi
+
+        EXTRA_ARGS=""
+        if [ "${{ inputs.allow-content-change }}" = "true" ]; then
+          EXTRA_ARGS="--allow-content-change"
+        fi
+
+        node "${{ github.action_path }}/dist/cli/index.js" verify \
+          --json \
+          --project "$PROJECT" \
+          --lockfile "$LOCKFILE" \
+          $EXTRA_ARGS > "$REPORT_FILE"
+        CODE=$?
+
+        DRIFT_COUNT=$(node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));console.log(r.summary.drifted ?? 0);' "$REPORT_FILE")
+        BLOCKING_COUNT=$(node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));console.log(r.summary.blocking ?? 0);' "$REPORT_FILE")
+
+        echo "exit-code=$CODE" >> "$GITHUB_OUTPUT"
+        echo "drift-count=$DRIFT_COUNT" >> "$GITHUB_OUTPUT"
+        echo "blocking-count=$BLOCKING_COUNT" >> "$GITHUB_OUTPUT"
+        echo "report-json=$REPORT_FILE" >> "$GITHUB_OUTPUT"
+
+        if [ "${{ inputs.comment-on-pr }}" = "true" ] && [ -n "${{ github.event.pull_request.number }}" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
+          PR_NUMBER="${{ github.event.pull_request.number }}" \
+            node "${{ github.action_path }}/dist/cli/index.js" pr-comment "$REPORT_FILE" || true
+        fi
+
+        if [ "$CODE" -eq 2 ] || [ "$CODE" -eq 3 ]; then
+          exit "$CODE"
+        fi
+        if [ "$CODE" -eq 1 ] && [ "${{ inputs.fail-on-drift }}" = "true" ]; then
+          exit 1
+        fi
+        exit 0
