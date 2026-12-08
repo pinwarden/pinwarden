@@ -34,6 +34,7 @@ describe("parseArgs", () => {
         force: false,
         yes: false,
         allowContentChange: false,
+        keep: false,
       },
       positionals: [],
     });
@@ -48,6 +49,7 @@ describe("parseArgs", () => {
         force: false,
         yes: false,
         allowContentChange: false,
+        keep: false,
       },
       positionals: [],
     });
@@ -62,6 +64,7 @@ describe("parseArgs", () => {
         force: false,
         yes: false,
         allowContentChange: false,
+        keep: false,
         harness: "codex",
       },
       positionals: ["scan"],
@@ -77,6 +80,7 @@ describe("parseArgs", () => {
         force: false,
         yes: false,
         allowContentChange: false,
+        keep: false,
       },
       positionals: ["scan", "--not-a-flag"],
     });

@@ -3,6 +3,14 @@
   "version": "0.0.1",
   "description": "Local-first trust lifecycle for Agent Skills and MCP servers",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pinwarden/pinwarden.git"
+  },
+  "homepage": "https://github.com/pinwarden/pinwarden#readme",
+  "bugs": {
+    "url": "https://github.com/pinwarden/pinwarden/issues"
+  },
   "type": "module",
   "bin": {
     "pinwarden": "./dist/cli/index.js"

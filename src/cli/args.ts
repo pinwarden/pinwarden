@@ -7,6 +7,7 @@ export interface ParsedFlags {
   force: boolean;
   yes: boolean;
   allowContentChange: boolean;
+  keep: boolean;
   html?: string | undefined;
   lockfile?: string | undefined;
   out?: string | undefined;
@@ -47,6 +48,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
     force: false,
     yes: false,
     allowContentChange: false,
+    keep: false,
   };
   const positionals: string[] = [];
   let afterDoubleDash = false;
@@ -104,6 +106,11 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
 
     if (arg === "--allow-content-change") {
       flags.allowContentChange = true;
+      continue;
+    }
+
+    if (arg === "--keep") {
+      flags.keep = true;
       continue;
     }
 

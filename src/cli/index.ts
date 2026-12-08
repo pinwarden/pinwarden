@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { EXIT_CODES, type ExitCode } from "../core/index.js";
 import { parseArgs } from "./args.js";
 import { runBadge, runPrCommentFromReport } from "./ci.js";
+import { runDemo } from "./demo.js";
 import { runInitOrApprove } from "./lock.js";
 import { runDoctor, runQuarantine, runRestore } from "./quarantine.js";
 import { runScan } from "./scan.js";
@@ -34,6 +35,7 @@ const COMMANDS: readonly { name: string; summary: string }[] = [
     summary: "Check environment, lockfile, adapters, and quarantine state",
   },
   { name: "badge", summary: "Generate a static SVG status badge from pinwarden.lock" },
+  { name: "demo", summary: "Run an offline, self-contained rug-pull walkthrough in a temp dir" },
   { name: "update", summary: "Migrate pinwarden.lock format version (not yet implemented)" },
 ];
 
@@ -70,7 +72,9 @@ export function formatHelpText(): string {
     "  --until <dur|date>      Snooze expiry, e.g. 7d, 24h, or ISO date (snooze)",
     "  --allow-content-change  Downgrade content-only changes from exit 1 to info (verify, diff)",
     "  --yes, -y               Confirm changes non-interactively (init, approve)",
-    "  --force                 Allow overwriting existing --html or pinwarden.lock on init",
+    "  --force                 Allow overwriting existing --html, badge, or pinwarden.lock on init",
+    "  --out <path>            Output path for badge SVG (default: ./pinwarden-badge.svg)",
+    "  --keep                  Keep temporary directory after pinwarden demo",
     "  --harness <id>          Filter to one harness (claude-code, codex, cursor, openclaw)",
     "  --project <path>        Override project root directory",
     "  --home <path>           Override home directory",
@@ -160,6 +164,10 @@ export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Prom
 
   if (command === "pr-comment") {
     return runPrCommentFromReport(parsed.positionals[1], io);
+  }
+
+  if (command === "demo") {
+    return runDemo(parsed.flags, io);
   }
 
   if (UNIMPLEMENTED_COMMANDS.has(command)) {

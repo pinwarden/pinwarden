@@ -181,7 +181,7 @@ export function renderTerminalReport(ctx: ReportContext): string {
     lines.push("");
   }
 
-  lines.push("Note: approval/pinning (pinwarden approve) is coming in a later release.");
+  lines.push("Next: run `pinwarden init` to pin, or `pinwarden approve` to update pins.");
   return `${lines.join("\n")}\n`;
 }
 
@@ -319,7 +319,7 @@ ${itemCards || '    <p class="muted">No skills or MCP servers found.</p>'}
 ${errorBlock}
   </main>
   <footer>
-    <p class="muted">Note: approval/pinning (pinwarden approve) is coming in a later release.</p>
+    <p class="muted">Next: run <code>pinwarden init</code> to pin, or <code>pinwarden approve</code> to update pins.</p>
   </footer>
 </body>
 </html>
