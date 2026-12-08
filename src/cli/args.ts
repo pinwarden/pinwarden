@@ -6,9 +6,11 @@ export interface ParsedFlags {
   noColor: boolean;
   force: boolean;
   yes: boolean;
+  allowContentChange: boolean;
   html?: string | undefined;
   lockfile?: string | undefined;
   reason?: string | undefined;
+  until?: string | undefined;
   project?: string | undefined;
   home?: string | undefined;
   harness?: string | undefined;
@@ -26,6 +28,7 @@ const VALUE_FLAGS = new Set([
   "--html",
   "--lockfile",
   "--reason",
+  "--until",
 ]);
 
 /**
@@ -41,6 +44,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
     noColor: false,
     force: false,
     yes: false,
+    allowContentChange: false,
   };
   const positionals: string[] = [];
   let afterDoubleDash = false;
@@ -96,6 +100,11 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
       continue;
     }
 
+    if (arg === "--allow-content-change") {
+      flags.allowContentChange = true;
+      continue;
+    }
+
     if (arg.startsWith("-") && arg !== "-") {
       const eqIdx = arg.indexOf("=");
       const flagName = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
@@ -120,6 +129,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
         if (flagName === "--html") flags.html = val;
         if (flagName === "--lockfile") flags.lockfile = val;
         if (flagName === "--reason") flags.reason = val;
+        if (flagName === "--until") flags.until = val;
         continue;
       }
 

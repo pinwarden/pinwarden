@@ -5,6 +5,7 @@ import { EXIT_CODES, type ExitCode } from "../core/index.js";
 import { parseArgs } from "./args.js";
 import { runInitOrApprove } from "./lock.js";
 import { runScan } from "./scan.js";
+import { runSnooze, runVerifyOrDiff } from "./verify.js";
 
 export interface CliIo {
   stdout: (text: string) => void;
@@ -21,8 +22,9 @@ const COMMANDS: readonly { name: string; summary: string }[] = [
     summary: "Discover skills and MCP servers and report permissions",
   },
   { name: "approve [path]", summary: "Review changes and update pinwarden.lock" },
-  { name: "verify", summary: "Check installed items against pinwarden.lock (not yet implemented)" },
-  { name: "diff", summary: "Show permission and content changes (not yet implemented)" },
+  { name: "verify [path]", summary: "Check installed items against pinwarden.lock" },
+  { name: "diff [path]", summary: "Show permission and content diff against pinwarden.lock" },
+  { name: "snooze <item>", summary: "Temporarily snooze drift for an item (--until, --reason)" },
   { name: "quarantine", summary: "Reversibly disable a skill or MCP server (not yet implemented)" },
   { name: "restore", summary: "Restore a quarantined item (not yet implemented)" },
   {
@@ -32,14 +34,7 @@ const COMMANDS: readonly { name: string; summary: string }[] = [
   { name: "update", summary: "Migrate pinwarden.lock format version (not yet implemented)" },
 ];
 
-const UNIMPLEMENTED_COMMANDS = new Set([
-  "verify",
-  "diff",
-  "quarantine",
-  "restore",
-  "doctor",
-  "update",
-]);
+const UNIMPLEMENTED_COMMANDS = new Set(["quarantine", "restore", "doctor", "update"]);
 
 function readPackageVersion(): string {
   const pkgUrl = new URL("../../package.json", import.meta.url);
@@ -63,27 +58,27 @@ export function formatHelpText(): string {
     "Commands:",
     commandLines,
     "",
-    "Scan / Lockfile options:",
-    "  --discover-only    List discovered items without permission analysis",
-    "  --json             Output machine-readable JSON (schemaVersion 1)",
-    "  --html <path>      Write a self-contained HTML report (refuses overwrite without --force)",
-    "  --lockfile <path>  Path to pinwarden.lock (default: ./pinwarden.lock)",
-    "  --reason <text>    Record an approval reason in lockfile history",
-    "  --yes, -y          Confirm pinning changes or high-severity flags non-interactively",
-    "  --force            Allow overwriting existing --html or pinwarden.lock on init",
-    "  --harness <id>     Filter to one harness (claude-code, codex, cursor, openclaw)",
-    "  --project <path>   Override project root directory",
-    "  --home <path>      Override home directory",
-    "",
-    "Global options:",
-    "  --no-color         Disable ANSI color output",
-    "  -h, --help         Show this help message",
-    "  -v, --version      Show version number",
+    "Options:",
+    "  --discover-only         List discovered items without permission analysis (scan)",
+    "  --json                  Output machine-readable JSON (schemaVersion 1)",
+    "  --html <path>           Write self-contained HTML report (scan)",
+    "  --lockfile <path>       Path to pinwarden.lock (default: ./pinwarden.lock)",
+    "  --reason <text>         Record reason in lockfile history (init, approve, snooze)",
+    "  --until <dur|date>      Snooze expiry, e.g. 7d, 24h, or ISO date (snooze)",
+    "  --allow-content-change  Downgrade content-only changes from exit 1 to info (verify, diff)",
+    "  --yes, -y               Confirm changes non-interactively (init, approve)",
+    "  --force                 Allow overwriting existing --html or pinwarden.lock on init",
+    "  --harness <id>          Filter to one harness (claude-code, codex, cursor, openclaw)",
+    "  --project <path>        Override project root directory",
+    "  --home <path>           Override home directory",
+    "  --no-color              Disable ANSI color output",
+    "  -h, --help              Show this help message",
+    "  -v, --version           Show version number",
     "",
     "Exit codes:",
-    "  0  Clean / pinned successfully",
-    "  1  High-severity risk flags found (scan) or confirmation declined (init/approve)",
-    "  2  Usage, config, overwrite refusal, or non-TTY confirmation error",
+    "  0  Clean / no blocking drift",
+    "  1  Drift detected (verify/diff), high-severity flags (scan), or aborted (init/approve)",
+    "  2  Usage, config, missing/corrupt lockfile, or non-TTY confirmation error",
     "  3  Partial failure (source errors occurred; takes precedence over exit 1)",
     "",
   ].join("\n");
@@ -134,6 +129,14 @@ export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Prom
 
   if (command === "init" || command === "approve") {
     return runInitOrApprove(command, parsed.flags, parsed.positionals[1], version, io);
+  }
+
+  if (command === "verify" || command === "diff") {
+    return runVerifyOrDiff(command, parsed.flags, parsed.positionals[1], version, io);
+  }
+
+  if (command === "snooze") {
+    return runSnooze(parsed.flags, parsed.positionals[1], io);
   }
 
   if (UNIMPLEMENTED_COMMANDS.has(command)) {

@@ -33,6 +33,7 @@ export {
   type LockfileFileEntry,
   type LockfileHistoryEntry,
   type LockfileItem,
+  type LockfileSnooze,
   MAX_HISTORY_ENTRIES,
   type PinwardenLockfile,
 } from "./schema.js";

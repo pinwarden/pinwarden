@@ -9,7 +9,16 @@ import type {
 export const LOCKFILE_VERSION = 1 as const;
 export const MAX_HISTORY_ENTRIES = 200;
 
-export type LockfileAction = "init" | "approve" | "quarantine" | "restore";
+export type LockfileAction = "init" | "approve" | "quarantine" | "restore" | "snooze";
+
+export interface LockfileSnooze {
+  itemId: string;
+  until: string;
+  reason: string;
+  snoozedAt: string;
+  snoozedPermissionHash: string;
+  snoozedContentHash: string;
+}
 
 export interface LockfileFileEntry {
   path: string;
@@ -49,4 +58,5 @@ export interface PinwardenLockfile {
   hashAlgorithm: "sha256";
   items: LockfileItem[];
   history: LockfileHistoryEntry[];
+  snoozes?: LockfileSnooze[] | undefined;
 }

@@ -109,11 +109,14 @@ export interface RiskFlag {
 }
 
 export type DriftClass =
-  | "permission-expanded"
-  | "permission-reduced"
+  | "unchanged"
+  | "cosmetic"
+  | "permission-escalation"
+  | "permission-reduction"
   | "content-changed"
-  | "new-item"
-  | "missing-item"
+  | "added-item"
+  | "removed-item"
+  | "enabled-changed"
   | "endpoint-changed";
 
 export type Severity = "blocking" | "warning" | "info";

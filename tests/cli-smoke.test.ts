@@ -33,6 +33,7 @@ describe("parseArgs", () => {
         noColor: false,
         force: false,
         yes: false,
+        allowContentChange: false,
       },
       positionals: [],
     });
@@ -46,6 +47,7 @@ describe("parseArgs", () => {
         noColor: false,
         force: false,
         yes: false,
+        allowContentChange: false,
       },
       positionals: [],
     });
@@ -59,6 +61,7 @@ describe("parseArgs", () => {
         noColor: false,
         force: false,
         yes: false,
+        allowContentChange: false,
         harness: "codex",
       },
       positionals: ["scan"],
@@ -73,6 +76,7 @@ describe("parseArgs", () => {
         noColor: false,
         force: false,
         yes: false,
+        allowContentChange: false,
       },
       positionals: ["scan", "--not-a-flag"],
     });
@@ -155,10 +159,10 @@ describe("CLI run()", () => {
 
   it("exits 2 with clear message for known-but-unimplemented command", async () => {
     const { io, getStdout, getStderr } = createTestIo();
-    const code = await run(["verify"], io);
+    const code = await run(["doctor"], io);
     expect(code).toBe(EXIT_CODES.USAGE);
     expect(getStdout()).toBe("");
-    expect(getStderr()).toContain("verify");
+    expect(getStderr()).toContain("doctor");
     expect(getStderr()).toContain("not implemented yet");
   });
 
