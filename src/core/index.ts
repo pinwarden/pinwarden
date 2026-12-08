@@ -16,10 +16,12 @@ export type {
   Finding,
   HarnessId,
   ItemKind,
+  ItemScope,
   McpConfigEntry,
   McpToolSurface,
   PermissionSurface,
   RiskFlag,
   RiskFlagKind,
   Severity,
+  SkillMeta,
 } from "./types.js";

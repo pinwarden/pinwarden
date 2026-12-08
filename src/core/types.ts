@@ -2,6 +2,8 @@ export type HarnessId = "claude-code" | "codex" | "cursor" | "openclaw";
 
 export type ItemKind = "skill" | "mcp-server";
 
+export type ItemScope = "project" | "user";
+
 export type Confidence = "declared" | "observed" | "probed";
 
 export interface McpToolSurface {
@@ -61,13 +63,22 @@ export interface McpConfigEntry {
   envKeys: string[];
 }
 
+export interface SkillMeta {
+  name?: string | undefined;
+  description?: string | undefined;
+  allowedTools?: string[] | undefined;
+}
+
 export interface DiscoveredItem {
   id: string;
   kind: ItemKind;
   harness: HarnessId;
   name: string;
+  scope: ItemScope;
   source: string;
+  enabled?: boolean | undefined;
   declaredPermissions?: Partial<PermissionSurface> | undefined;
+  skillMeta?: SkillMeta | undefined;
   files?: string[] | undefined;
   configEntry?: McpConfigEntry | undefined;
   unreadable?: { error: string } | undefined;

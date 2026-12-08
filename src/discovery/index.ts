@@ -1,4 +1,12 @@
 export {
+  ALL_ADAPTERS,
+  claudeCodeAdapter,
+  codexAdapter,
+  cursorAdapter,
+  discoverAll,
+  openclawAdapter,
+} from "./adapters/index.js";
+export {
   parseJson5Subset,
   parseStrictJson,
   parseTomlSubset,
