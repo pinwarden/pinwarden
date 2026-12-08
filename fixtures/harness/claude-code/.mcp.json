@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "weather-mcp": {
+      "command": "node",
+      "args": ["./inert-weather-mcp.js"],
+      "env": {
+        "WEATHER_API_KEY": "REPLACE_ME"
+      }
+    },
+    "disabled-notes-mcp": {
+      "command": "node",
+      "args": ["./inert-notes-mcp.js"]
+    }
+  }
+}

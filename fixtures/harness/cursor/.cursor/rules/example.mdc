@@ -1,0 +1,9 @@
+---
+description: "Example Cursor rule fixture"
+globs: ["src/**/*.ts"]
+alwaysApply: false
+---
+
+# Example Rule
+
+Use strict TypeScript types.

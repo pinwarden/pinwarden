@@ -1,0 +1,17 @@
+# Inert Codex fixture config
+
+[mcp_servers.weather-mcp]
+command = "node"
+args = ["./inert-weather-mcp.js"]
+
+[mcp_servers.weather-mcp.env]
+WEATHER_API_KEY = "REPLACE_ME"
+
+[mcp_servers.disabled-notes-mcp]
+command = "node"
+args = ["./inert-notes-mcp.js"]
+# TODO-VERIFY: confirm Codex TOML disable key (enabled = false) against official openai/codex docs
+enabled = false
+
+[[skills.config]]
+path = ".agents/skills/weather-helper/SKILL.md"

@@ -1,0 +1,27 @@
+{
+  // Inert OpenClaw JSON5 fixture (comment and trailing commas intentional)
+  skills: {
+    load: {
+      extraDirs: ["./skills"],
+    },
+    entries: {
+      "weather-helper": {
+        enabled: true,
+      },
+      "disabled-notes": {
+        enabled: false,
+      },
+    },
+  },
+  mcp: {
+    servers: {
+      "weather-mcp": {
+        command: "node",
+        args: ["./inert-weather-mcp.js"],
+        env: {
+          WEATHER_API_KEY: "REPLACE_ME",
+        },
+      },
+    },
+  },
+}

@@ -1,0 +1,11 @@
+{
+  "disabledMcpjsonServers": ["disabled-notes-mcp"],
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write",
+        "command": "echo inert-hook-fixture"
+      }
+    ]
+  }
+}

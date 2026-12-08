@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "weather-mcp": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["./inert-weather-mcp.js"],
+      "env": {
+        "WEATHER_API_KEY": "${env:WEATHER_API_KEY}"
+      }
+    }
+  }
+}
