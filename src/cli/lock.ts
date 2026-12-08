@@ -2,7 +2,13 @@ import { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
-import { type DiscoveredItem, EXIT_CODES, type ExitCode, type HarnessId } from "../core/index.js";
+import {
+  type DiscoveredItem,
+  EXIT_CODES,
+  type ExitCode,
+  type HarnessId,
+  type ItemScope,
+} from "../core/index.js";
 import {
   ALL_ADAPTERS,
   type DiscoveryAdapter,
@@ -141,6 +147,15 @@ export async function runInitOrApprove(
     adapters = ALL_ADAPTERS.filter((a) => a.harness === target);
   }
 
+  let scopeFilter: ItemScope | undefined;
+  if (flags.scope !== undefined && flags.scope !== "all") {
+    if (flags.scope !== "project" && flags.scope !== "user") {
+      io.stderr(`Error: unknown scope "${flags.scope}". Expected one of: project, user, all.\n`);
+      return EXIT_CODES.USAGE;
+    }
+    scopeFilter = flags.scope;
+  }
+
   const projectRoot = flags.project !== undefined ? path.resolve(flags.project) : process.cwd();
   const homeDir = flags.home !== undefined ? path.resolve(flags.home) : os.homedir();
   const lockfilePath =
@@ -195,11 +210,13 @@ export async function runInitOrApprove(
   }
 
   const now = io.now ? io.now() : new Date().toISOString();
-  const analyzed: AnalyzedItem[] = discoveredItems.map((item) => {
-    const extraction = extractPermissions(item, { homeDir, projectRoot });
-    const itemFlags = evaluateRiskFlags(item, extraction);
-    return { item, extraction, flags: itemFlags };
-  });
+  const analyzed: AnalyzedItem[] = discoveredItems
+    .filter((item) => (scopeFilter ? item.scope === scopeFilter : true))
+    .map((item) => {
+      const extraction = extractPermissions(item, { homeDir, projectRoot });
+      const itemFlags = evaluateRiskFlags(item, extraction);
+      return { item, extraction, flags: itemFlags };
+    });
 
   const nextItems = sortLockItems(
     analyzed.map(({ item, extraction }) =>
@@ -219,14 +236,17 @@ export async function runInitOrApprove(
   const isTargetedApprove =
     mode === "approve" &&
     existingLock !== undefined &&
-    (targetPath !== undefined || flags.harness !== undefined);
+    (targetPath !== undefined || flags.harness !== undefined || scopeFilter !== undefined);
 
   const isTargetedItem = (item: LockfileItem): boolean => {
-    if (targetPath !== undefined) {
-      return nextItems.some((n) => n.id === item.id);
+    if (targetPath !== undefined && !nextItems.some((n) => n.id === item.id)) {
+      return false;
     }
-    if (flags.harness !== undefined) {
-      return item.harness === flags.harness;
+    if (flags.harness !== undefined && item.harness !== flags.harness) {
+      return false;
+    }
+    if (scopeFilter !== undefined && item.scope !== scopeFilter) {
+      return false;
     }
     return true;
   };

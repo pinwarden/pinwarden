@@ -2,7 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { EXIT_CODES, type ExitCode } from "../core/index.js";
-import { parseArgs } from "./args.js";
+import { type FlagName, findUnsupportedFlag, parseArgs } from "./args.js";
 import { runBadge, runPrCommentFromReport } from "./ci.js";
 import { runDemo } from "./demo.js";
 import { runInitOrApprove } from "./lock.js";
@@ -35,9 +35,75 @@ const COMMANDS: readonly { name: string; summary: string }[] = [
     summary: "Check environment, lockfile, adapters, and quarantine state",
   },
   { name: "badge", summary: "Generate a static SVG status badge from pinwarden.lock" },
+  { name: "pr-comment", summary: "CI helper: render/update sticky PR comment from verify JSON" },
   { name: "demo", summary: "Run an offline, self-contained rug-pull walkthrough in a temp dir" },
   { name: "update", summary: "Migrate pinwarden.lock format version (not yet implemented)" },
 ];
+
+const COMMAND_ALLOWED_FLAGS: Record<string, ReadonlySet<FlagName>> = {
+  scan: new Set(["discoverOnly", "json", "html", "force", "harness", "project", "home", "noColor"]),
+  init: new Set([
+    "lockfile",
+    "reason",
+    "yes",
+    "force",
+    "harness",
+    "scope",
+    "project",
+    "home",
+    "json",
+    "noColor",
+  ]),
+  approve: new Set([
+    "lockfile",
+    "reason",
+    "yes",
+    "harness",
+    "scope",
+    "project",
+    "home",
+    "json",
+    "noColor",
+  ]),
+  verify: new Set([
+    "lockfile",
+    "allowContentChange",
+    "harness",
+    "scope",
+    "project",
+    "home",
+    "json",
+    "noColor",
+  ]),
+  diff: new Set([
+    "lockfile",
+    "allowContentChange",
+    "harness",
+    "scope",
+    "project",
+    "home",
+    "json",
+    "noColor",
+  ]),
+  snooze: new Set(["lockfile", "until", "reason", "project", "home", "json", "noColor"]),
+  quarantine: new Set(["reason", "harness", "project", "home", "json", "noColor"]),
+  restore: new Set(["project", "home", "json", "noColor"]),
+  doctor: new Set(["lockfile", "harness", "project", "home", "json", "noColor"]),
+  badge: new Set([
+    "lockfile",
+    "out",
+    "force",
+    "allowContentChange",
+    "harness",
+    "scope",
+    "project",
+    "home",
+    "json",
+    "noColor",
+  ]),
+  "pr-comment": new Set(["noColor"]),
+  demo: new Set(["keep", "noColor"]),
+};
 
 const UNIMPLEMENTED_COMMANDS = new Set(["update"]);
 
@@ -75,6 +141,7 @@ export function formatHelpText(): string {
     "  --force                 Allow overwriting existing --html, badge, or pinwarden.lock on init",
     "  --out <path>            Output path for badge SVG (default: ./pinwarden-badge.svg)",
     "  --keep                  Keep temporary directory after pinwarden demo",
+    "  --scope <scope>         Filter scope: project, user, or all (init, approve, verify, diff, badge)",
     "  --harness <id>          Filter to one harness (claude-code, codex, cursor, openclaw)",
     "  --project <path>        Override project root directory",
     "  --home <path>           Override home directory",
@@ -128,6 +195,17 @@ export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Prom
   if (command === undefined) {
     io.stdout(formatHelpText());
     return EXIT_CODES.CLEAN;
+  }
+
+  const allowedFlags = COMMAND_ALLOWED_FLAGS[command];
+  if (allowedFlags) {
+    const badFlag = findUnsupportedFlag(parsed.flags, allowedFlags);
+    if (badFlag) {
+      io.stderr(
+        `Error: flag "${badFlag}" is not supported by "${command}". Run "pinwarden --help" for usage.\n`,
+      );
+      return EXIT_CODES.USAGE;
+    }
   }
 
   if (command === "scan") {

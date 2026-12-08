@@ -222,25 +222,34 @@ export interface VerifyOptions {
   now: string;
   allowContentChange?: boolean | undefined;
   singleItemId?: string | undefined;
+  scopeFilter?: ItemScope | "all" | undefined;
   quarantinedEntries?: ReadonlyMap<string, { reason: string; quarantinedAt: string }> | undefined;
 }
 
 export function verifyAgainstLockfile(options: VerifyOptions): VerifyResult {
   const allowContentChange = Boolean(options.allowContentChange);
   const nowMs = Date.parse(options.now);
+  const scopeFilter =
+    options.scopeFilter && options.scopeFilter !== "all" ? options.scopeFilter : undefined;
 
-  const lockItems = options.singleItemId
+  const lockItemsBase = options.singleItemId
     ? options.lockfile.items.filter((i) => i.id === options.singleItemId)
     : options.lockfile.items;
+  const lockItems = scopeFilter
+    ? lockItemsBase.filter((i) => i.scope === scopeFilter)
+    : lockItemsBase;
+  const currentFiltered = scopeFilter
+    ? options.currentItems.filter((i) => i.scope === scopeFilter)
+    : options.currentItems;
 
   const prevMap = new Map(lockItems.map((i) => [i.id, i]));
-  const nextMap = new Map(options.currentItems.map((i) => [i.id, i]));
+  const nextMap = new Map(currentFiltered.map((i) => [i.id, i]));
   const snoozeMap = new Map((options.lockfile.snoozes ?? []).map((s) => [s.itemId, s]));
   const qMap = options.quarantinedEntries;
 
   const results: VerifyItemResult[] = [];
 
-  for (const next of [...options.currentItems].sort((a, b) => compareCodePoints(a.id, b.id))) {
+  for (const next of [...currentFiltered].sort((a, b) => compareCodePoints(a.id, b.id))) {
     const qInfo = qMap?.get(next.id);
     if (qInfo) {
       results.push({

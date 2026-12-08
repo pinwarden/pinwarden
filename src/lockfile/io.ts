@@ -29,7 +29,7 @@ export function readLockfile(lockfilePath: string): ReadLockfileResult {
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
   } catch {
     return { exists: true, ok: false, error: "Invalid JSON in lockfile" };
   }

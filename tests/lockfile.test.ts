@@ -212,4 +212,20 @@ describe("lockfile IO & versioning", () => {
     }
     expect(readFileSync(lockPath, "utf8")).toContain("99");
   });
+
+  it("reads BOM-prefixed pinwarden.lock cleanly", () => {
+    const dir = makeTempDir("pw-bom-lock-");
+    const lockPath = path.join(dir, "pinwarden.lock");
+    const lockObj: PinwardenLockfile = {
+      lockfileVersion: LOCKFILE_VERSION,
+      generatedBy: "pinwarden@0.0.1",
+      generatedAt: "2026-12-08T00:00:00Z",
+      hashAlgorithm: "sha256",
+      items: [],
+      history: [],
+    };
+    writeFileSync(lockPath, `\uFEFF${JSON.stringify(lockObj)}`, "utf8");
+    const res = readLockfile(lockPath);
+    expect(res.exists && res.ok).toBe(true);
+  });
 });

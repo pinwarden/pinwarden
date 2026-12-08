@@ -7,8 +7,8 @@ import {
   renderPrComment,
   upsertStickyPrComment,
 } from "../ci/index.js";
-import { EXIT_CODES, type ExitCode } from "../core/index.js";
-import { ALL_ADAPTERS, discoverAll } from "../discovery/index.js";
+import { EXIT_CODES, type ExitCode, type HarnessId, type ItemScope } from "../core/index.js";
+import { ALL_ADAPTERS, type DiscoveryAdapter, discoverAll } from "../discovery/index.js";
 import { buildLockfileItem, compareCodePoints, readLockfile } from "../lockfile/index.js";
 import { extractPermissions } from "../permissions/index.js";
 import { defaultManifestPath, readQuarantineManifest } from "../quarantine/index.js";
@@ -45,8 +45,30 @@ export async function runBadge(flags: ParsedFlags, io: CiCliIo): Promise<ExitCod
     return EXIT_CODES.USAGE;
   }
 
+  let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
+  const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
+  if (flags.harness !== undefined) {
+    if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
+      io.stderr(
+        `Error: unknown harness "${flags.harness}". Expected one of: claude-code, codex, cursor, openclaw.\n`,
+      );
+      return EXIT_CODES.USAGE;
+    }
+    const targetHarness = flags.harness as HarnessId;
+    adapters = ALL_ADAPTERS.filter((a) => a.harness === targetHarness);
+  }
+
+  let scopeFilter: ItemScope | "all" | undefined;
+  if (flags.scope !== undefined) {
+    if (flags.scope !== "project" && flags.scope !== "user" && flags.scope !== "all") {
+      io.stderr(`Error: unknown scope "${flags.scope}". Expected one of: project, user, all.\n`);
+      return EXIT_CODES.USAGE;
+    }
+    scopeFilter = flags.scope;
+  }
+
   const now = io.now ? io.now() : new Date().toISOString();
-  const discovered = await discoverAll({ projectRoot, homeDir }, ALL_ADAPTERS);
+  const discovered = await discoverAll({ projectRoot, homeDir }, adapters);
   const currentItems = discovered.items
     .map((item) => {
       const ext = extractPermissions(item, { homeDir, projectRoot });
@@ -67,6 +89,7 @@ export async function runBadge(flags: ParsedFlags, io: CiCliIo): Promise<ExitCod
     currentItems,
     now,
     allowContentChange: flags.allowContentChange,
+    scopeFilter,
     quarantinedEntries,
   });
 
@@ -119,7 +142,14 @@ export async function runPrCommentFromReport(
     return EXIT_CODES.USAGE;
   }
 
-  const payload = JSON.parse(readFileSync(resolved, "utf8")) as PrVerifyPayload;
+  let payload: PrVerifyPayload;
+  try {
+    const raw = readFileSync(resolved, "utf8").replace(/^\uFEFF/, "");
+    payload = JSON.parse(raw) as PrVerifyPayload;
+  } catch {
+    io.stderr(`Error: invalid JSON in report file "${reportPath}".\n`);
+    return EXIT_CODES.USAGE;
+  }
   const body = renderPrComment(payload);
 
   const token = process.env.GITHUB_TOKEN;

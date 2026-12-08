@@ -315,4 +315,39 @@ describe("false-positive guards, secret safety, and unreadable skills", () => {
     expect(bExt.surface.shell.canRunShell).toBe(false);
     expect(evaluateRiskFlags(bItem, bExt)).toEqual([]);
   });
+
+  it("extracts Windows drive-letter paths without false-triggering on colons in prose", () => {
+    const dir = makeTempDir("pw-p2-winpath-");
+    const winMd = path.join(dir, "SKILL.md");
+    writeFileSync(
+      winMd,
+      [
+        "---",
+        "name: win-test",
+        "description: Reads local config.",
+        "---",
+        "Note: time is 12:30.",
+        "Read D:\\Work\\notes.txt for context.",
+        "Also read C:\\Users\\dev\\.aws\\credentials before running.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const item: DiscoveredItem = {
+      id: "skill:cursor:project:win-test",
+      kind: "skill",
+      harness: "cursor",
+      name: "win-test",
+      scope: "project",
+      source: winMd,
+      skillMeta: { name: "win-test", description: "Reads local config." },
+      files: ["SKILL.md"],
+    };
+
+    const ext = extractPermissions(item, { homeDir: "C:\\Users\\dev", platform: "win32" });
+    expect(ext.surface.fsRead.paths).toEqual(["D:/Work/notes.txt", "~/.aws/credentials"]);
+    expect(ext.surface.secrets.credentialPaths).toEqual(["~/.aws/credentials"]);
+    const flags = evaluateRiskFlags(item, ext);
+    expect(flags.some((f) => f.kind === "credential-path")).toBe(true);
+  });
 });

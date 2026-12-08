@@ -13,6 +13,7 @@ export interface ParsedFlags {
   out?: string | undefined;
   reason?: string | undefined;
   until?: string | undefined;
+  scope?: string | undefined;
   project?: string | undefined;
   home?: string | undefined;
   harness?: string | undefined;
@@ -32,6 +33,7 @@ const VALUE_FLAGS = new Set([
   "--out",
   "--reason",
   "--until",
+  "--scope",
 ]);
 
 /**
@@ -140,6 +142,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
         if (flagName === "--out") flags.out = val;
         if (flagName === "--reason") flags.reason = val;
         if (flagName === "--until") flags.until = val;
+        if (flagName === "--scope") flags.scope = val;
         continue;
       }
 
@@ -150,4 +153,55 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
   }
 
   return { kind: "ok", flags, positionals };
+}
+
+export type FlagName =
+  | "discoverOnly"
+  | "json"
+  | "noColor"
+  | "force"
+  | "yes"
+  | "allowContentChange"
+  | "keep"
+  | "html"
+  | "lockfile"
+  | "out"
+  | "reason"
+  | "until"
+  | "scope"
+  | "project"
+  | "home"
+  | "harness";
+
+const FLAG_CLI_NAMES: Record<FlagName, string> = {
+  discoverOnly: "--discover-only",
+  json: "--json",
+  noColor: "--no-color",
+  force: "--force",
+  yes: "--yes",
+  allowContentChange: "--allow-content-change",
+  keep: "--keep",
+  html: "--html",
+  lockfile: "--lockfile",
+  out: "--out",
+  reason: "--reason",
+  until: "--until",
+  scope: "--scope",
+  project: "--project",
+  home: "--home",
+  harness: "--harness",
+};
+
+export function findUnsupportedFlag(
+  flags: ParsedFlags,
+  allowed: ReadonlySet<FlagName>,
+): string | undefined {
+  for (const key of Object.keys(FLAG_CLI_NAMES) as FlagName[]) {
+    if (allowed.has(key)) continue;
+    const val = flags[key];
+    if (val !== undefined && val !== false) {
+      return FLAG_CLI_NAMES[key];
+    }
+  }
+  return undefined;
 }

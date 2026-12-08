@@ -74,7 +74,7 @@ export function readQuarantineManifest(manifestPath: string): {
   }
 
   try {
-    const parsed = JSON.parse(raw) as Partial<QuarantineManifest>;
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, "")) as Partial<QuarantineManifest>;
     if (
       typeof parsed !== "object" ||
       parsed === null ||

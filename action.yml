@@ -10,6 +10,10 @@ inputs:
     description: Project root directory to scan
     required: false
     default: .
+  scope:
+    description: Scope filter for CI verification (project, user, or all)
+    required: false
+    default: project
   fail-on-drift:
     description: Fail the step if blocking or warning drift is detected (true/false)
     required: false
@@ -93,6 +97,7 @@ runs:
 
         node "${{ github.action_path }}/dist/cli/index.js" verify \
           --json \
+          --scope "${{ inputs.scope }}" \
           --project "$PROJECT" \
           --lockfile "$LOCKFILE" \
           $EXTRA_ARGS > "$REPORT_FILE"

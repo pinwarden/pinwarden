@@ -21,6 +21,7 @@ Discover installed skills and MCP servers (or inspect an uninstalled skill direc
 Scan and write an initial `pinwarden.lock`. Refuses to overwrite an existing lockfile without `--force` (exit `2`).
 
 - `--lockfile <path>` — lockfile path (default: `./pinwarden.lock`)
+- `--scope <project|user|all>` — pin only project, user, or all items (default: `all`)
 - `--reason <text>` — record initial approval reason in history
 - `--yes`, `-y` — confirm pinning non-interactively if high-severity flags are present
 - `--force` — overwrite an existing `pinwarden.lock`
@@ -31,6 +32,7 @@ Scan and write an initial `pinwarden.lock`. Refuses to overwrite an existing loc
 Re-discover items, show plain-English permission diffs and hash changes against `pinwarden.lock`, and update pins after confirmation.
 
 - `--lockfile <path>` — lockfile path
+- `--scope <project|user|all>` — merge updates within the selected scope only
 - `--reason <text>` — record approval reason in history
 - `--yes`, `-y` — confirm updates non-interactively (required in non-TTY)
 - `--json` — output `schemaVersion: 1` JSON
@@ -41,6 +43,7 @@ Compare current skills and MCP servers against `pinwarden.lock`. Reports permiss
 
 - `--lockfile <path>` — lockfile path
 - `--allow-content-change` — downgrade `content-changed` from exit `1` to `info` (exit `0`)
+- `--scope <project|user|all>` — verify only project, user, or all items (CI Action defaults to `project`)
 - `--json` — output `schemaVersion: 1` JSON
 - `--harness <id>`, `--project <path>`, `--home <path>`
 
@@ -78,6 +81,10 @@ Write a self-contained static SVG status badge (`pinwarden-badge.svg` by default
 - `--out <path>` — output SVG path
 - `--force` — allow overwriting an existing badge file
 - `--lockfile <path>` — lockfile path
+
+### `pr-comment <report.json>`
+
+CI helper used by the GitHub Action to render and create/update a sticky PR comment from `verify --json` output. Prints the rendered markdown to stdout when `GITHUB_TOKEN`, `GITHUB_REPOSITORY`, or `PR_NUMBER` are not set.
 
 ### `demo`
 

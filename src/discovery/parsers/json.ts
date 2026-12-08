@@ -35,12 +35,13 @@ function extractLocation(content: string, message: string): { line?: number; col
  * Error messages avoid echoing raw input snippets so secret values cannot leak.
  */
 export function parseStrictJson<T = unknown>(content: string, file: string): ParseResult<T> {
+  const clean = content.replace(/^\uFEFF/, "");
   try {
-    const value = JSON.parse(content) as T;
+    const value = JSON.parse(clean) as T;
     return { ok: true, value };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : "Invalid JSON";
-    const loc = extractLocation(content, rawMsg);
+    const loc = extractLocation(clean, rawMsg);
     const error: ParseError = {
       file,
       message: "Invalid JSON syntax",

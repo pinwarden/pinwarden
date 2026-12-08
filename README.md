@@ -90,11 +90,16 @@ permissions:
 steps:
   - uses: actions/checkout@v7
   - uses: pinwarden/pinwarden@0.0.1
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     with:
       lockfile-path: pinwarden.lock
+      scope: project # default in CI so user-home items do not fail runner checks
       fail-on-drift: "true"
       comment-on-pr: "true"
 ```
+
+The Action defaults `scope` to `project` so CI runners (which have an empty user home directory) verify project-pinned items without reporting user-scoped pins as missing.
 
 Generate a self-contained static SVG badge (no external badge service or tracking):
 

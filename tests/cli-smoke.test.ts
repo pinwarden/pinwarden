@@ -181,4 +181,20 @@ describe("CLI run()", () => {
     expect(positionalFlag.getStdout()).toBe("");
     expect(positionalFlag.getStderr()).toContain("--wat");
   });
+
+  it("rejects unsupported flags per command with exit 2 instead of ignoring them", async () => {
+    const restoreHarness = createTestIo();
+    expect(await run(["restore", "x", "--harness", "cursor"], restoreHarness.io)).toBe(
+      EXIT_CODES.USAGE,
+    );
+    expect(restoreHarness.getStderr()).toContain("--harness");
+
+    const scanScope = createTestIo();
+    expect(await run(["scan", "--scope", "project"], scanScope.io)).toBe(EXIT_CODES.USAGE);
+    expect(scanScope.getStderr()).toContain("--scope");
+
+    const verifyForce = createTestIo();
+    expect(await run(["verify", "--force"], verifyForce.io)).toBe(EXIT_CODES.USAGE);
+    expect(verifyForce.getStderr()).toContain("--force");
+  });
 });

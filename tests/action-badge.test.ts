@@ -1,4 +1,12 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -67,7 +75,46 @@ describe("action.yml metadata", () => {
       expect(yml).toContain(`${output}:`);
     }
     expect(yml).toContain('default: "0.0.1"');
+    expect(yml).toContain("scope:");
     expect(yml).toContain("Run 'pinwarden init'");
+
+    const readme = readFileSync(path.join(ROOT, "README.md"), "utf8");
+    expect(readme).toContain("GITHUB_TOKEN");
+    expect(readme).toContain("scope: project");
+  });
+
+  it("handles BOM-prefixed report JSON and exits 2 cleanly on malformed JSON in pr-comment", async () => {
+    const dir = makeTempDir("pw-pr-bom-");
+    const bomJson = path.join(dir, "bom.json");
+    const payload = {
+      schemaVersion: 1,
+      command: "verify",
+      items: [],
+      errors: [],
+      summary: {
+        total: 1,
+        unchanged: 1,
+        drifted: 0,
+        snoozed: 0,
+        quarantined: 0,
+        blocking: 0,
+        warning: 0,
+        info: 0,
+        errors: 0,
+      },
+    };
+    writeFileSync(bomJson, `\uFEFF${JSON.stringify(payload)}`, "utf8");
+
+    const okIo = createTestIo();
+    expect(await run(["pr-comment", bomJson], okIo.io)).toBe(EXIT_CODES.CLEAN);
+    expect(okIo.getStdout()).toContain("No blocking drift detected");
+
+    const badJson = path.join(dir, "bad.json");
+    writeFileSync(badJson, "{ not json", "utf8");
+    const badIo = createTestIo();
+    expect(await run(["pr-comment", badJson], badIo.io)).toBe(EXIT_CODES.USAGE);
+    expect(badIo.getStderr()).toContain("invalid JSON");
+    expect(badIo.getStderr()).not.toContain("SyntaxError");
   });
 });
 

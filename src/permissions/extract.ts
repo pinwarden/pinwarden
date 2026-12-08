@@ -43,7 +43,8 @@ const SUBPROCESS_RE = /\b(?:npx|uvx|docker|python3?|node)\b/gi;
 
 const URL_RE = /\b(?:https?|wss?):\/\/([^\s/`'")<>]+)/gi;
 
-const PATH_TOKEN_RE = /(?:~\/[^\s`'")<>]+|\/(?:etc|Users|home|var|tmp)\/[^\s`'")<>]+)/g;
+const PATH_TOKEN_RE =
+  /(?:~\/[^\s`'")<>]+|\/(?:etc|Users|home|var|tmp)\/[^\s`'")<>]+|[A-Za-z]:\\[^\s`'")<>]+)/g;
 
 const ENV_REF_RE =
   /(?:\$\{([A-Z][A-Z0-9_]{2,})\}|\$([A-Z][A-Z0-9_]{2,})\b|process\.env\.([A-Z][A-Z0-9_]{2,}))/g;

@@ -1,7 +1,13 @@
 import { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type DiscoveredItem, EXIT_CODES, type ExitCode, type HarnessId } from "../core/index.js";
+import {
+  type DiscoveredItem,
+  EXIT_CODES,
+  type ExitCode,
+  type HarnessId,
+  type ItemScope,
+} from "../core/index.js";
 import {
   ALL_ADAPTERS,
   type DiscoveryAdapter,
@@ -115,6 +121,15 @@ export async function runVerifyOrDiff(
     adapters = ALL_ADAPTERS.filter((a) => a.harness === target);
   }
 
+  let scopeFilter: ItemScope | "all" | undefined;
+  if (flags.scope !== undefined) {
+    if (flags.scope !== "project" && flags.scope !== "user" && flags.scope !== "all") {
+      io.stderr(`Error: unknown scope "${flags.scope}". Expected one of: project, user, all.\n`);
+      return EXIT_CODES.USAGE;
+    }
+    scopeFilter = flags.scope;
+  }
+
   const projectRoot = flags.project !== undefined ? path.resolve(flags.project) : process.cwd();
   const homeDir = flags.home !== undefined ? path.resolve(flags.home) : os.homedir();
   const lockfilePath =
@@ -174,6 +189,7 @@ export async function runVerifyOrDiff(
     now,
     allowContentChange: flags.allowContentChange,
     singleItemId,
+    scopeFilter,
     quarantinedEntries,
   });
 

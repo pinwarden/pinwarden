@@ -1,9 +1,10 @@
 import { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type DiscoveredItem, EXIT_CODES, type ExitCode } from "../core/index.js";
+import { type DiscoveredItem, EXIT_CODES, type ExitCode, type HarnessId } from "../core/index.js";
 import {
   ALL_ADAPTERS,
+  type DiscoveryAdapter,
   discoverAll,
   discoverSkillAtDir,
   type SourceError,
@@ -82,9 +83,22 @@ export async function runQuarantine(
   const now = io.now ? io.now() : new Date().toISOString();
   const reason = flags.reason ?? "";
 
+  const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
+  let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
+  if (flags.harness !== undefined) {
+    if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
+      io.stderr(
+        `Error: unknown harness "${flags.harness}". Expected one of: claude-code, codex, cursor, openclaw.\n`,
+      );
+      return EXIT_CODES.USAGE;
+    }
+    const targetHarness = flags.harness as HarnessId;
+    adapters = ALL_ADAPTERS.filter((a) => a.harness === targetHarness);
+  }
+
   let match: DiscoveredItem | undefined = findDirectSkillIfPath(target, homeDir, projectRoot);
   if (!match) {
-    const discovered = await discoverAll({ projectRoot, homeDir }, ALL_ADAPTERS);
+    const discovered = await discoverAll({ projectRoot, homeDir }, adapters);
     const matches = discovered.items.filter((i) => i.id === target || i.name === target);
     if (matches.length === 0) {
       io.stderr(`Error: item "${target}" not found.\n`);
@@ -199,9 +213,22 @@ export async function runDoctor(
   const now = io.now ? io.now() : new Date().toISOString();
   const nowMs = Date.parse(now);
 
+  const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
+  let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
+  if (flags.harness !== undefined) {
+    if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
+      io.stderr(
+        `Error: unknown harness "${flags.harness}". Expected one of: claude-code, codex, cursor, openclaw.\n`,
+      );
+      return EXIT_CODES.USAGE;
+    }
+    const targetHarness = flags.harness as HarnessId;
+    adapters = ALL_ADAPTERS.filter((a) => a.harness === targetHarness);
+  }
+
   const lockRes = readLockfile(lockfilePath);
   const manifestRes = readQuarantineManifest(manifestPath);
-  const discovered = await discoverAll({ projectRoot, homeDir }, ALL_ADAPTERS);
+  const discovered = await discoverAll({ projectRoot, homeDir }, adapters);
 
   const lockStatus = !lockRes.exists
     ? { status: "missing" as const, path: lockfilePath }
@@ -223,7 +250,7 @@ export async function runDoctor(
     }),
   );
 
-  const harnessSummary = ALL_ADAPTERS.map((adapter) => {
+  const harnessSummary = adapters.map((adapter) => {
     const hItems = discovered.items.filter((i) => i.harness === adapter.harness);
     const hErrors = discovered.errors.filter((e) => e.harness === adapter.harness);
     return {

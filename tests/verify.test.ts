@@ -260,4 +260,91 @@ describe("verify, diff, and snooze", () => {
       ),
     ).toBe(EXIT_CODES.PARTIAL_FAILURE);
   });
+
+  it("ignores user-scope lockfile items with --scope project in CI and merges --scope approve", async () => {
+    const proj = makeTempDir("pw-scope-proj-");
+    const home = makeTempDir("pw-scope-home-");
+    const emptyHome = makeTempDir("pw-scope-empty-home-");
+    const lockPath = path.join(proj, "pinwarden.lock");
+
+    const projSkill = path.join(proj, ".cursor", "skills", "proj-skill");
+    const userSkill = path.join(home, ".cursor", "skills", "user-skill");
+    mkdirSync(projSkill, { recursive: true });
+    mkdirSync(userSkill, { recursive: true });
+    writeFileSync(
+      path.join(projSkill, "SKILL.md"),
+      "---\nname: proj-skill\n---\nRead ~/a.json\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(userSkill, "SKILL.md"),
+      "---\nname: user-skill\n---\nRead ~/b.json\n",
+      "utf8",
+    );
+
+    expect(
+      await run(
+        ["init", "--project", proj, "--home", home, "--lockfile", lockPath],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+
+    // Without --scope in empty home: user-skill is reported removed -> exit 1
+    expect(
+      await run(
+        ["verify", "--project", proj, "--home", emptyHome, "--lockfile", lockPath],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.DRIFT);
+
+    // With --scope project in empty home: user-skill is ignored -> exit 0
+    expect(
+      await run(
+        [
+          "verify",
+          "--scope",
+          "project",
+          "--project",
+          proj,
+          "--home",
+          emptyHome,
+          "--lockfile",
+          lockPath,
+        ],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+
+    // Approve --scope project preserves user-skill in lockfile
+    writeFileSync(
+      path.join(projSkill, "SKILL.md"),
+      "---\nname: proj-skill\n---\nRead ~/c.json\n",
+      "utf8",
+    );
+    expect(
+      await run(
+        [
+          "approve",
+          "--scope",
+          "project",
+          "--yes",
+          "--project",
+          proj,
+          "--home",
+          emptyHome,
+          "--lockfile",
+          lockPath,
+        ],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+
+    // Back with real home: both proj-skill and user-skill still verify clean
+    expect(
+      await run(
+        ["verify", "--project", proj, "--home", home, "--lockfile", lockPath],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+  });
 });
