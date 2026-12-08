@@ -3,6 +3,9 @@ export interface ParsedFlags {
   version: boolean;
   discoverOnly: boolean;
   json: boolean;
+  noColor: boolean;
+  force: boolean;
+  html?: string | undefined;
   project?: string | undefined;
   home?: string | undefined;
   harness?: string | undefined;
@@ -13,7 +16,7 @@ export type ParsedArgsResult =
   | { kind: "unknown-flag"; flag: string }
   | { kind: "missing-value"; flag: string };
 
-const VALUE_FLAGS = new Set(["--project", "--home", "--harness"]);
+const VALUE_FLAGS = new Set(["--project", "--home", "--harness", "--html"]);
 
 /**
  * Parses CLI arguments with zero external dependencies.
@@ -25,6 +28,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
     version: false,
     discoverOnly: false,
     json: false,
+    noColor: false,
+    force: false,
   };
   const positionals: string[] = [];
   let afterDoubleDash = false;
@@ -65,6 +70,16 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
       continue;
     }
 
+    if (arg === "--no-color") {
+      flags.noColor = true;
+      continue;
+    }
+
+    if (arg === "--force") {
+      flags.force = true;
+      continue;
+    }
+
     if (arg.startsWith("-") && arg !== "-") {
       const eqIdx = arg.indexOf("=");
       const flagName = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
@@ -86,6 +101,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
         if (flagName === "--project") flags.project = val;
         if (flagName === "--home") flags.home = val;
         if (flagName === "--harness") flags.harness = val;
+        if (flagName === "--html") flags.html = val;
         continue;
       }
 

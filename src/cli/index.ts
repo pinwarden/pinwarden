@@ -3,18 +3,19 @@ import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { EXIT_CODES, type ExitCode } from "../core/index.js";
 import { parseArgs } from "./args.js";
-import { runScanDiscoverOnly } from "./scan.js";
+import { runScan } from "./scan.js";
 
 export interface CliIo {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
+  isTty?: boolean | undefined;
 }
 
 const COMMANDS: readonly { name: string; summary: string }[] = [
   { name: "init", summary: "Scan and create initial pinwarden.lock (not yet implemented)" },
   {
-    name: "scan",
-    summary: "Discover skills and MCP servers (--discover-only, --json, --harness)",
+    name: "scan [path]",
+    summary: "Discover skills and MCP servers and report permissions",
   },
   { name: "approve", summary: "Pin reviewed items in pinwarden.lock (not yet implemented)" },
   { name: "verify", summary: "Check installed items against pinwarden.lock (not yet implemented)" },
@@ -29,7 +30,7 @@ const COMMANDS: readonly { name: string; summary: string }[] = [
 ];
 
 const UNIMPLEMENTED_COMMANDS = new Set(
-  COMMANDS.filter((c) => c.name !== "scan").map((cmd) => cmd.name),
+  COMMANDS.filter((c) => !c.name.startsWith("scan")).map((cmd) => cmd.name),
 );
 
 function readPackageVersion(): string {
@@ -55,15 +56,24 @@ export function formatHelpText(): string {
     commandLines,
     "",
     "Scan options:",
-    "  --discover-only   Discover items without permission analysis (default in pre-release)",
+    "  --discover-only   List discovered items without permission analysis",
     "  --json            Output machine-readable JSON (schemaVersion 1)",
+    "  --html <path>     Write a self-contained HTML report (refuses overwrite without --force)",
+    "  --force           Allow overwriting an existing --html report file",
     "  --harness <id>    Filter to one harness (claude-code, codex, cursor, openclaw)",
     "  --project <path>  Override project root directory",
     "  --home <path>     Override home directory",
     "",
     "Global options:",
-    "  -h, --help      Show this help message",
-    "  -v, --version   Show version number",
+    "  --no-color        Disable ANSI color output",
+    "  -h, --help        Show this help message",
+    "  -v, --version     Show version number",
+    "",
+    "Exit codes:",
+    "  0  Clean (no high-severity flags, no source errors)",
+    "  1  High-severity risk flags found",
+    "  2  Usage, config, or path error",
+    "  3  Partial failure (source errors occurred; takes precedence over exit 1)",
     "",
   ].join("\n");
 }
@@ -71,6 +81,7 @@ export function formatHelpText(): string {
 const DEFAULT_IO: CliIo = {
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),
+  isTty: Boolean(process.stdout.isTTY),
 };
 
 export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Promise<ExitCode> {
@@ -107,7 +118,7 @@ export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Prom
   }
 
   if (command === "scan") {
-    return runScanDiscoverOnly(parsed.flags, version, io);
+    return runScan(parsed.flags, parsed.positionals[1], version, io);
   }
 
   if (UNIMPLEMENTED_COMMANDS.has(command)) {

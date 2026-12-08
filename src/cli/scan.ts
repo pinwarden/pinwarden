@@ -1,3 +1,4 @@
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type DiscoveredItem, EXIT_CODES, type ExitCode, type HarnessId } from "../core/index.js";
@@ -5,20 +6,21 @@ import {
   ALL_ADAPTERS,
   type DiscoveryAdapter,
   discoverAll,
+  discoverSkillAtDir,
   type SourceError,
 } from "../discovery/index.js";
+import {
+  type AnalyzedItem,
+  evaluateRiskFlags,
+  extractPermissions,
+  renderHtmlReport,
+  renderJsonReport,
+  renderTerminalReport,
+  sanitizeText,
+} from "../permissions/index.js";
 import type { ParsedFlags } from "./args.js";
 
 const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
-
-// Strip ANSI escapes and C0/C1 control characters from untrusted discovered text.
-const ANSI_AND_CONTROL_RE =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional sanitization of untrusted text
-  /[\u001B\u009B][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><~]|[\u0000-\u001F\u007F-\u009F]/g;
-
-function sanitizeText(value: string): string {
-  return value.replace(ANSI_AND_CONTROL_RE, "");
-}
 
 function compareItems(a: DiscoveredItem, b: DiscoveredItem): number {
   return (
@@ -42,10 +44,74 @@ function compareErrors(a: SourceError, b: SourceError): number {
 export interface ScanCliIo {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
+  isTty?: boolean | undefined;
 }
 
-export async function runScanDiscoverOnly(
+function shouldUseColor(flags: ParsedFlags, io: ScanCliIo): boolean {
+  if (flags.noColor || process.env.NO_COLOR !== undefined) {
+    return false;
+  }
+  return Boolean(io.isTty);
+}
+
+function discoverDirectSkillPath(
+  targetPath: string,
+  homeDir: string,
+  projectRoot: string,
+): { ok: true; items: DiscoveredItem[]; errors: SourceError[] } | { ok: false; message: string } {
+  const resolved = path.resolve(targetPath);
+  if (!existsSync(resolved)) {
+    return { ok: false, message: `Error: path not found: ${targetPath}` };
+  }
+
+  let st: ReturnType<typeof statSync>;
+  try {
+    st = statSync(resolved);
+  } catch {
+    return { ok: false, message: `Error: unable to inspect path: ${targetPath}` };
+  }
+
+  let skillDir: string;
+  if (st.isFile()) {
+    if (path.basename(resolved) !== "SKILL.md") {
+      return {
+        ok: false,
+        message: `Error: expected a skill directory containing SKILL.md or a SKILL.md file: ${targetPath}`,
+      };
+    }
+    skillDir = path.dirname(resolved);
+  } else if (st.isDirectory()) {
+    if (!existsSync(path.join(resolved, "SKILL.md"))) {
+      return {
+        ok: false,
+        message: `Error: directory does not contain SKILL.md: ${targetPath}`,
+      };
+    }
+    skillDir = resolved;
+  } else {
+    return {
+      ok: false,
+      message: `Error: unsupported path type: ${targetPath}`,
+    };
+  }
+
+  const res = discoverSkillAtDir(skillDir, path.basename(skillDir), "claude-code", "project", {
+    homeDir,
+    projectRoot,
+  });
+
+  if (res.error) {
+    return { ok: true, items: [], errors: [res.error] };
+  }
+  if (!res.item) {
+    return { ok: false, message: `Error: no SKILL.md found at: ${targetPath}` };
+  }
+  return { ok: true, items: [res.item], errors: [] };
+}
+
+export async function runScan(
   flags: ParsedFlags,
+  targetPath: string | undefined,
   version: string,
   io: ScanCliIo,
 ): Promise<ExitCode> {
@@ -65,10 +131,77 @@ export async function runScanDiscoverOnly(
   const projectRoot = flags.project !== undefined ? path.resolve(flags.project) : process.cwd();
   const homeDir = flags.home !== undefined ? path.resolve(flags.home) : os.homedir();
 
-  const result = await discoverAll({ projectRoot, homeDir }, adapters);
-  const items = [...result.items].sort(compareItems);
-  const errors = [...result.errors].sort(compareErrors);
+  let rawItems: DiscoveredItem[];
+  let rawErrors: SourceError[];
 
+  if (targetPath !== undefined) {
+    const direct = discoverDirectSkillPath(targetPath, homeDir, projectRoot);
+    if (!direct.ok) {
+      io.stderr(`${direct.message}\n`);
+      return EXIT_CODES.USAGE;
+    }
+    rawItems = direct.items;
+    rawErrors = direct.errors;
+  } else {
+    const discovered = await discoverAll({ projectRoot, homeDir }, adapters);
+    rawItems = discovered.items;
+    rawErrors = discovered.errors;
+  }
+
+  const items = [...rawItems].sort(compareItems);
+  const errors = [...rawErrors].sort(compareErrors);
+
+  if (flags.discoverOnly) {
+    return renderDiscoverOnly(items, errors, adapters, flags, version, io);
+  }
+
+  const analyzed: AnalyzedItem[] = items.map((item) => {
+    const extraction = extractPermissions(item, { homeDir, projectRoot });
+    const flagsForItem = evaluateRiskFlags(item, extraction);
+    return { item, extraction, flags: flagsForItem };
+  });
+
+  const ctx = {
+    version,
+    items: analyzed,
+    errors,
+    color: shouldUseColor(flags, io),
+  };
+
+  if (flags.html !== undefined) {
+    const htmlPath = path.resolve(flags.html);
+    if (existsSync(htmlPath) && !flags.force) {
+      io.stderr(
+        `Error: HTML report already exists at "${flags.html}" (pass --force to overwrite).\n`,
+      );
+      return EXIT_CODES.USAGE;
+    }
+    mkdirSync(path.dirname(htmlPath), { recursive: true });
+    writeFileSync(htmlPath, renderHtmlReport(ctx), "utf8");
+  }
+
+  if (flags.json) {
+    io.stdout(renderJsonReport(ctx));
+  } else {
+    io.stdout(renderTerminalReport(ctx));
+  }
+
+  if (errors.length > 0) {
+    return EXIT_CODES.PARTIAL_FAILURE;
+  }
+
+  const hasHighFlag = analyzed.some((entry) => entry.flags.some((f) => f.severity === "high"));
+  return hasHighFlag ? EXIT_CODES.DRIFT : EXIT_CODES.CLEAN;
+}
+
+function renderDiscoverOnly(
+  items: readonly DiscoveredItem[],
+  errors: readonly SourceError[],
+  adapters: readonly DiscoveryAdapter[],
+  flags: ParsedFlags,
+  version: string,
+  io: ScanCliIo,
+): ExitCode {
   if (flags.json) {
     const payload = {
       schemaVersion: 1,

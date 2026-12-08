@@ -25,12 +25,26 @@ describe("parseArgs", () => {
   it("parses help, version, scan flags, and positionals", () => {
     expect(parseArgs(["--help"])).toEqual({
       kind: "ok",
-      flags: { help: true, version: false, discoverOnly: false, json: false },
+      flags: {
+        help: true,
+        version: false,
+        discoverOnly: false,
+        json: false,
+        noColor: false,
+        force: false,
+      },
       positionals: [],
     });
     expect(parseArgs(["-v"])).toEqual({
       kind: "ok",
-      flags: { help: false, version: true, discoverOnly: false, json: false },
+      flags: {
+        help: false,
+        version: true,
+        discoverOnly: false,
+        json: false,
+        noColor: false,
+        force: false,
+      },
       positionals: [],
     });
     expect(parseArgs(["scan", "--discover-only", "--json", "--harness", "codex"])).toEqual({
@@ -40,13 +54,22 @@ describe("parseArgs", () => {
         version: false,
         discoverOnly: true,
         json: true,
+        noColor: false,
+        force: false,
         harness: "codex",
       },
       positionals: ["scan"],
     });
     expect(parseArgs(["scan", "--", "--not-a-flag"])).toEqual({
       kind: "ok",
-      flags: { help: false, version: false, discoverOnly: false, json: false },
+      flags: {
+        help: false,
+        version: false,
+        discoverOnly: false,
+        json: false,
+        noColor: false,
+        force: false,
+      },
       positionals: ["scan", "--not-a-flag"],
     });
   });
