@@ -22,39 +22,49 @@ function createTestIo(): { io: CliIo; getStdout: () => string; getStderr: () => 
 }
 
 describe("parseArgs", () => {
-  it("parses help, version, and positionals", () => {
+  it("parses help, version, scan flags, and positionals", () => {
     expect(parseArgs(["--help"])).toEqual({
       kind: "ok",
-      help: true,
-      version: false,
+      flags: { help: true, version: false, discoverOnly: false, json: false },
       positionals: [],
     });
     expect(parseArgs(["-v"])).toEqual({
       kind: "ok",
-      help: false,
-      version: true,
+      flags: { help: false, version: true, discoverOnly: false, json: false },
       positionals: [],
+    });
+    expect(parseArgs(["scan", "--discover-only", "--json", "--harness", "codex"])).toEqual({
+      kind: "ok",
+      flags: {
+        help: false,
+        version: false,
+        discoverOnly: true,
+        json: true,
+        harness: "codex",
+      },
+      positionals: ["scan"],
     });
     expect(parseArgs(["scan", "--", "--not-a-flag"])).toEqual({
       kind: "ok",
-      help: false,
-      version: false,
+      flags: { help: false, version: false, discoverOnly: false, json: false },
       positionals: ["scan", "--not-a-flag"],
     });
   });
 
-  it("reports unknown flags including --flag=value", () => {
+  it("reports unknown flags and missing flag values", () => {
     expect(parseArgs(["--bogus"])).toEqual({ kind: "unknown-flag", flag: "--bogus" });
     expect(parseArgs(["--bogus=1"])).toEqual({ kind: "unknown-flag", flag: "--bogus" });
     expect(parseArgs(["-z"])).toEqual({ kind: "unknown-flag", flag: "-z" });
+    expect(parseArgs(["scan", "--harness"])).toEqual({ kind: "missing-value", flag: "--harness" });
+    expect(parseArgs(["scan", "--project="])).toEqual({ kind: "missing-value", flag: "--project" });
   });
 });
 
 describe("CLI run()", () => {
-  it("prints help to stdout and exits 0 on --help and -h", () => {
+  it("prints help to stdout and exits 0 on --help and -h", async () => {
     for (const flag of ["--help", "-h"]) {
       const { io, getStdout, getStderr } = createTestIo();
-      const code = run([flag], io);
+      const code = await run([flag], io);
       expect(code).toBe(EXIT_CODES.CLEAN);
       expect(getStderr()).toBe("");
       const out = getStdout();
@@ -76,63 +86,63 @@ describe("CLI run()", () => {
     }
   });
 
-  it("prints version matching package.json to stdout and exits 0 on --version and -v", () => {
+  it("prints version matching package.json to stdout and exits 0 on --version and -v", async () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
       version: string;
     };
 
     for (const flag of ["--version", "-v"]) {
       const { io, getStdout, getStderr } = createTestIo();
-      const code = run([flag], io);
+      const code = await run([flag], io);
       expect(code).toBe(EXIT_CODES.CLEAN);
       expect(getStderr()).toBe("");
       expect(getStdout().trim()).toBe(`pinwarden ${pkg.version}`);
     }
   });
 
-  it("prints help to stdout and exits 0 when invoked with no args", () => {
+  it("prints help to stdout and exits 0 when invoked with no args", async () => {
     const { io, getStdout, getStderr } = createTestIo();
-    const code = run([], io);
+    const code = await run([], io);
     expect(code).toBe(EXIT_CODES.CLEAN);
     expect(getStderr()).toBe("");
     expect(getStdout()).toContain("Usage:");
   });
 
-  it("exits 2 with short error on stderr and empty stdout for unknown flag", () => {
+  it("exits 2 with short error on stderr and empty stdout for unknown flag", async () => {
     const { io, getStdout, getStderr } = createTestIo();
-    const code = run(["--wat"], io);
+    const code = await run(["--wat"], io);
     expect(code).toBe(EXIT_CODES.USAGE);
     expect(getStdout()).toBe("");
     expect(getStderr()).toContain("--wat");
     expect(getStderr()).toContain("--help");
   });
 
-  it("exits 2 with short error on stderr and empty stdout for unknown command", () => {
+  it("exits 2 with short error on stderr and empty stdout for unknown command", async () => {
     const { io, getStdout, getStderr } = createTestIo();
-    const code = run(["frobnicate"], io);
+    const code = await run(["frobnicate"], io);
     expect(code).toBe(EXIT_CODES.USAGE);
     expect(getStdout()).toBe("");
     expect(getStderr()).toContain("frobnicate");
     expect(getStderr()).toContain("--help");
   });
 
-  it("exits 2 with clear message for known-but-unimplemented command", () => {
+  it("exits 2 with clear message for known-but-unimplemented command", async () => {
     const { io, getStdout, getStderr } = createTestIo();
-    const code = run(["scan"], io);
+    const code = await run(["verify"], io);
     expect(code).toBe(EXIT_CODES.USAGE);
     expect(getStdout()).toBe("");
-    expect(getStderr()).toContain("scan");
+    expect(getStderr()).toContain("verify");
     expect(getStderr()).toContain("not implemented yet");
   });
 
-  it("handles -- separator sensibly", () => {
+  it("handles -- separator sensibly", async () => {
     const bareDash = createTestIo();
-    expect(run(["--"], bareDash.io)).toBe(EXIT_CODES.CLEAN);
+    expect(await run(["--"], bareDash.io)).toBe(EXIT_CODES.CLEAN);
     expect(bareDash.getStdout()).toContain("Usage:");
     expect(bareDash.getStderr()).toBe("");
 
     const positionalFlag = createTestIo();
-    expect(run(["--", "--wat"], positionalFlag.io)).toBe(EXIT_CODES.USAGE);
+    expect(await run(["--", "--wat"], positionalFlag.io)).toBe(EXIT_CODES.USAGE);
     expect(positionalFlag.getStdout()).toBe("");
     expect(positionalFlag.getStderr()).toContain("--wat");
   });

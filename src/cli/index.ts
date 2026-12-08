@@ -3,17 +3,18 @@ import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { EXIT_CODES, type ExitCode } from "../core/index.js";
 import { parseArgs } from "./args.js";
+import { runScanDiscoverOnly } from "./scan.js";
 
 export interface CliIo {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }
 
-const PLANNED_COMMANDS: readonly { name: string; summary: string }[] = [
+const COMMANDS: readonly { name: string; summary: string }[] = [
   { name: "init", summary: "Scan and create initial pinwarden.lock (not yet implemented)" },
   {
     name: "scan",
-    summary: "Discover skills and MCP servers and report permissions (not yet implemented)",
+    summary: "Discover skills and MCP servers (--discover-only, --json, --harness)",
   },
   { name: "approve", summary: "Pin reviewed items in pinwarden.lock (not yet implemented)" },
   { name: "verify", summary: "Check installed items against pinwarden.lock (not yet implemented)" },
@@ -27,7 +28,9 @@ const PLANNED_COMMANDS: readonly { name: string; summary: string }[] = [
   { name: "update", summary: "Migrate pinwarden.lock format version (not yet implemented)" },
 ];
 
-const PLANNED_COMMAND_NAMES = new Set(PLANNED_COMMANDS.map((cmd) => cmd.name));
+const UNIMPLEMENTED_COMMANDS = new Set(
+  COMMANDS.filter((c) => c.name !== "scan").map((cmd) => cmd.name),
+);
 
 function readPackageVersion(): string {
   const pkgUrl = new URL("../../package.json", import.meta.url);
@@ -40,9 +43,7 @@ function readPackageVersion(): string {
 }
 
 export function formatHelpText(): string {
-  const commandLines = PLANNED_COMMANDS.map(
-    (cmd) => `  ${cmd.name.padEnd(13)} ${cmd.summary}`,
-  ).join("\n");
+  const commandLines = COMMANDS.map((cmd) => `  ${cmd.name.padEnd(13)} ${cmd.summary}`).join("\n");
 
   return [
     "pinwarden — local-first permission pinning for Agent Skills and MCP servers (pre-release)",
@@ -52,6 +53,13 @@ export function formatHelpText(): string {
     "",
     "Commands:",
     commandLines,
+    "",
+    "Scan options:",
+    "  --discover-only   Discover items without permission analysis (default in pre-release)",
+    "  --json            Output machine-readable JSON (schemaVersion 1)",
+    "  --harness <id>    Filter to one harness (claude-code, codex, cursor, openclaw)",
+    "  --project <path>  Override project root directory",
+    "  --home <path>     Override home directory",
     "",
     "Global options:",
     "  -h, --help      Show this help message",
@@ -65,7 +73,7 @@ const DEFAULT_IO: CliIo = {
   stderr: (text) => process.stderr.write(text),
 };
 
-export function run(argv: readonly string[], io: CliIo = DEFAULT_IO): ExitCode {
+export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Promise<ExitCode> {
   if (argv.length === 0) {
     io.stdout(formatHelpText());
     return EXIT_CODES.CLEAN;
@@ -76,14 +84,19 @@ export function run(argv: readonly string[], io: CliIo = DEFAULT_IO): ExitCode {
     io.stderr(`Error: unknown flag "${parsed.flag}"\nRun "pinwarden --help" for usage.\n`);
     return EXIT_CODES.USAGE;
   }
+  if (parsed.kind === "missing-value") {
+    io.stderr(`Error: flag "${parsed.flag}" requires a value\nRun "pinwarden --help" for usage.\n`);
+    return EXIT_CODES.USAGE;
+  }
 
-  if (parsed.help) {
+  if (parsed.flags.help) {
     io.stdout(formatHelpText());
     return EXIT_CODES.CLEAN;
   }
 
-  if (parsed.version) {
-    io.stdout(`pinwarden ${readPackageVersion()}\n`);
+  const version = readPackageVersion();
+  if (parsed.flags.version) {
+    io.stdout(`pinwarden ${version}\n`);
     return EXIT_CODES.CLEAN;
   }
 
@@ -93,7 +106,11 @@ export function run(argv: readonly string[], io: CliIo = DEFAULT_IO): ExitCode {
     return EXIT_CODES.CLEAN;
   }
 
-  if (PLANNED_COMMAND_NAMES.has(command)) {
+  if (command === "scan") {
+    return runScanDiscoverOnly(parsed.flags, version, io);
+  }
+
+  if (UNIMPLEMENTED_COMMANDS.has(command)) {
     io.stderr(`pinwarden ${command}: not implemented yet (pre-release)\n`);
     return EXIT_CODES.USAGE;
   }
@@ -115,5 +132,5 @@ function isMainModule(): boolean {
 }
 
 if (isMainModule()) {
-  process.exitCode = run(process.argv.slice(2));
+  process.exitCode = await run(process.argv.slice(2));
 }

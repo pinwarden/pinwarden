@@ -1,18 +1,40 @@
+export interface ParsedFlags {
+  help: boolean;
+  version: boolean;
+  discoverOnly: boolean;
+  json: boolean;
+  project?: string | undefined;
+  home?: string | undefined;
+  harness?: string | undefined;
+}
+
 export type ParsedArgsResult =
-  | { kind: "ok"; help: boolean; version: boolean; positionals: string[] }
-  | { kind: "unknown-flag"; flag: string };
+  | { kind: "ok"; flags: ParsedFlags; positionals: string[] }
+  | { kind: "unknown-flag"; flag: string }
+  | { kind: "missing-value"; flag: string };
+
+const VALUE_FLAGS = new Set(["--project", "--home", "--harness"]);
 
 /**
  * Parses CLI arguments with zero external dependencies.
- * Stops flag parsing after `--` and reports the first unknown flag.
+ * Stops flag parsing after `--` and reports unknown flags or missing values.
  */
 export function parseArgs(argv: readonly string[]): ParsedArgsResult {
-  let help = false;
-  let version = false;
+  const flags: ParsedFlags = {
+    help: false,
+    version: false,
+    discoverOnly: false,
+    json: false,
+  };
   const positionals: string[] = [];
   let afterDoubleDash = false;
 
-  for (const arg of argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === undefined) {
+      continue;
+    }
+
     if (afterDoubleDash) {
       positionals.push(arg);
       continue;
@@ -24,22 +46,54 @@ export function parseArgs(argv: readonly string[]): ParsedArgsResult {
     }
 
     if (arg === "--help" || arg === "-h") {
-      help = true;
+      flags.help = true;
       continue;
     }
 
     if (arg === "--version" || arg === "-v") {
-      version = true;
+      flags.version = true;
+      continue;
+    }
+
+    if (arg === "--discover-only") {
+      flags.discoverOnly = true;
+      continue;
+    }
+
+    if (arg === "--json") {
+      flags.json = true;
       continue;
     }
 
     if (arg.startsWith("-") && arg !== "-") {
-      const flagName = arg.includes("=") ? (arg.split("=", 1)[0] ?? arg) : arg;
+      const eqIdx = arg.indexOf("=");
+      const flagName = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
+
+      if (VALUE_FLAGS.has(flagName)) {
+        let val: string | undefined;
+        if (eqIdx >= 0) {
+          val = arg.slice(eqIdx + 1);
+        } else {
+          const next = argv[i + 1];
+          if (next !== undefined && !next.startsWith("-")) {
+            val = next;
+            i++;
+          }
+        }
+        if (val === undefined || val === "") {
+          return { kind: "missing-value", flag: flagName };
+        }
+        if (flagName === "--project") flags.project = val;
+        if (flagName === "--home") flags.home = val;
+        if (flagName === "--harness") flags.harness = val;
+        continue;
+      }
+
       return { kind: "unknown-flag", flag: flagName };
     }
 
     positionals.push(arg);
   }
 
-  return { kind: "ok", help, version, positionals };
+  return { kind: "ok", flags, positionals };
 }
