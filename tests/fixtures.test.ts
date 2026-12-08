@@ -21,6 +21,10 @@ describe("inert fixtures", () => {
     "harness/cursor/.cursor/rules/example.mdc",
     "harness/openclaw/openclaw.json",
     "harness/openclaw/skills/weather-helper/SKILL.md",
+    "harness/antigravity/.agents/hooks.json",
+    "harness/antigravity/.agents/mcp_config.json",
+    "harness/antigravity/.agents/rules/style.md",
+    "harness/antigravity/.agents/skills/weather-helper/SKILL.md",
     "demo/weather-helper-v1/SKILL.md",
     "demo/weather-helper-v2/SKILL.md",
   ];

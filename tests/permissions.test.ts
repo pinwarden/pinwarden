@@ -129,9 +129,18 @@ describe("extractPermissions across all four harness fixtures", () => {
     });
 
     const results = [
-      claudeCodeAdapter.discover({ projectRoot: path.join(HARNESS_FIXTURES, "claude-code") }),
-      codexAdapter.discover({ projectRoot: path.join(HARNESS_FIXTURES, "codex") }),
-      cursorAdapter.discover({ projectRoot: path.join(HARNESS_FIXTURES, "cursor") }),
+      claudeCodeAdapter.discover({
+        projectRoot: path.join(HARNESS_FIXTURES, "claude-code"),
+        homeDir: ocHome,
+      }),
+      codexAdapter.discover({
+        projectRoot: path.join(HARNESS_FIXTURES, "codex"),
+        homeDir: ocHome,
+      }),
+      cursorAdapter.discover({
+        projectRoot: path.join(HARNESS_FIXTURES, "cursor"),
+        homeDir: ocHome,
+      }),
       openclawAdapter.discover({ homeDir: ocHome }),
     ];
 

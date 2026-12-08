@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.md text eol=lf
+*.ts text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.mdc text eol=lf
+*.svg text eol=lf
