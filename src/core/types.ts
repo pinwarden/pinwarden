@@ -37,18 +37,17 @@ export interface PermissionSurface {
   };
   browser: {
     canDriveBrowser: boolean;
-    // TODO-VERIFY: confirm whether confidence is required or omitted on boolean/hook categories in lockfile serialization (blueprint §5 vs §6).
-    confidence?: Confidence | undefined;
+    confidence: Confidence;
   };
   subprocess: {
     spawns: string[];
-    confidence?: Confidence | undefined;
+    confidence: Confidence;
   };
   persistence: {
     hooks: string[];
     scheduled: boolean;
     modifiesAgentConfig: boolean;
-    confidence?: Confidence | undefined;
+    confidence: Confidence;
   };
   tools?: McpToolSurface[] | undefined;
 }

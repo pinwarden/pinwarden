@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  type Confidence,
   EXIT_CODES,
   isSafeRelativePath,
   normalizePath,
+  type PermissionSurface,
   PinwardenError,
   resolveConfigDir,
   tildePath,
@@ -28,6 +30,12 @@ describe("EXIT_CODES & PinwardenError", () => {
 
     const driftErr = new PinwardenError("drift", { exitCode: EXIT_CODES.DRIFT });
     expect(driftErr.exitCode).toBe(1);
+  });
+
+  it("requires confidence on browser, subprocess, and persistence permission fields", () => {
+    expectTypeOf<PermissionSurface["browser"]["confidence"]>().toEqualTypeOf<Confidence>();
+    expectTypeOf<PermissionSurface["subprocess"]["confidence"]>().toEqualTypeOf<Confidence>();
+    expectTypeOf<PermissionSurface["persistence"]["confidence"]>().toEqualTypeOf<Confidence>();
   });
 });
 
