@@ -19,6 +19,8 @@ export interface QuarantineContext {
   now: string;
   reason: string;
   manifestPath?: string | undefined;
+  moveDir?: ((src: string, dest: string) => void) | undefined;
+  writeConfig?: ((targetPath: string, content: string) => void) | undefined;
 }
 
 export interface QuarantineActionResult {
@@ -102,6 +104,10 @@ function redactMcpEntry(entry: Record<string, unknown>): {
   };
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function setCodexMcpEnabled(
   tomlContent: string,
   serverName: string,
@@ -111,9 +117,8 @@ function setCodexMcpEnabled(
   | { ok: false; error: string } {
   const lines = tomlContent.split(/\r?\n/);
   const eol = tomlContent.includes("\r\n") ? "\r\n" : "\n";
-  const headerRe = new RegExp(
-    `^\\s*\\[mcp_servers\\.(?:"${serverName}"|${serverName})\\]\\s*(?:#.*)?$`,
-  );
+  const escaped = escapeRegExp(serverName);
+  const headerRe = new RegExp(`^\\s*\\[mcp_servers\\.(?:"${escaped}"|${escaped})\\]\\s*(?:#.*)?$`);
 
   let headerIdx = -1;
   for (let i = 0; i < lines.length; i++) {
@@ -228,16 +233,24 @@ export function quarantineItem(
       mechanism: "move-skill-dir",
       originalPath: skillDir,
       quarantinedPath: quarantineRoot,
+      files: item.files ?? ["SKILL.md"],
       contentHash: locked.contentHash,
       permissionHash: locked.permissionHash,
       reason: ctx.reason,
       quarantinedAt: ctx.now,
     };
 
-    // Write manifest before moving so a mid-failure still records intent, then move.
+    const moveFn = ctx.moveDir ?? moveDirAtomicOrCopy;
     manifestRes.manifest.entries.push(entry);
     writeQuarantineManifest(manifestPath, manifestRes.manifest);
-    moveDirAtomicOrCopy(skillDir, quarantineRoot);
+    try {
+      moveFn(skillDir, quarantineRoot);
+    } catch (err) {
+      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
+      writeQuarantineManifest(manifestPath, manifestRes.manifest);
+      const msg = err instanceof Error ? err.message : "Failed to move skill directory";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
 
     return {
       ok: true,
@@ -293,9 +306,17 @@ export function quarantineItem(
       quarantinedAt: ctx.now,
     };
 
+    const writeCfgFn = ctx.writeConfig ?? writeFileAtomic;
     manifestRes.manifest.entries.push(entry);
     writeQuarantineManifest(manifestPath, manifestRes.manifest);
-    writeFileAtomic(settingsPath, `${JSON.stringify(settingsObj, null, 2)}\n`);
+    try {
+      writeCfgFn(settingsPath, `${JSON.stringify(settingsObj, null, 2)}\n`);
+    } catch (err) {
+      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
+      writeQuarantineManifest(manifestPath, manifestRes.manifest);
+      const msg = err instanceof Error ? err.message : "Failed to write Claude settings";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
 
     return {
       ok: true,
@@ -341,9 +362,17 @@ export function quarantineItem(
       quarantinedAt: ctx.now,
     };
 
+    const writeCfgFn = ctx.writeConfig ?? writeFileAtomic;
     manifestRes.manifest.entries.push(entry);
     writeQuarantineManifest(manifestPath, manifestRes.manifest);
-    writeFileAtomic(configPath, edit.content);
+    try {
+      writeCfgFn(configPath, edit.content);
+    } catch (err) {
+      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
+      writeQuarantineManifest(manifestPath, manifestRes.manifest);
+      const msg = err instanceof Error ? err.message : "Failed to write Codex config";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
 
     return {
       ok: true,
@@ -410,9 +439,17 @@ export function quarantineItem(
       quarantinedAt: ctx.now,
     };
 
+    const writeCfgFn = ctx.writeConfig ?? writeFileAtomic;
     manifestRes.manifest.entries.push(entry);
     writeQuarantineManifest(manifestPath, manifestRes.manifest);
-    writeFileAtomic(configPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
+    try {
+      writeCfgFn(configPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
+    } catch (err) {
+      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
+      writeQuarantineManifest(manifestPath, manifestRes.manifest);
+      const msg = err instanceof Error ? err.message : "Failed to write Cursor config";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
 
     const warnings: string[] = [];
     if (redactedEnvKeys.length > 0) {
@@ -499,11 +536,11 @@ export function restoreItem(
 
     moveDirAtomicOrCopy(entry.quarantinedPath, entry.originalPath);
 
-    // Verify hash after restore
-    const hashed = hashSkillDirectory(entry.originalPath, ["SKILL.md"]);
+    // Verify hash after restore using full skill file list
+    const hashed = hashSkillDirectory(entry.originalPath, entry.files ?? ["SKILL.md"]);
     if (hashed.contentHash !== entry.contentHash) {
       warnings.push(
-        `Warning: SKILL.md hash changed while quarantined (expected ${entry.contentHash.slice(0, 19)}, got ${hashed.contentHash.slice(0, 19)}).`,
+        `Warning: skill hash changed while quarantined (expected ${entry.contentHash.slice(0, 19)}, got ${hashed.contentHash.slice(0, 19)}).`,
       );
     }
   } else if (entry.mechanism === "claude-disabled-list") {

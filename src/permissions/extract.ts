@@ -102,17 +102,31 @@ function extractHost(rawUrlOrHost: string): string | undefined {
   }
 }
 
+function stripClosedHtmlCommentsPreservingLines(content: string): string {
+  return content.replace(/<!--[\s\S]*?-->/g, (match) => match.replace(/[^\r\n]/g, " "));
+}
+
 function splitFrontmatter(content: string): { bodyStartLine: number; lines: string[] } {
   const allLines = content.split(/\r?\n/);
   if (allLines[0]?.trim() !== "---") {
-    return { bodyStartLine: 1, lines: allLines };
+    return {
+      bodyStartLine: 1,
+      lines: stripClosedHtmlCommentsPreservingLines(content).split(/\r?\n/),
+    };
   }
   for (let i = 1; i < allLines.length; i++) {
     if (allLines[i]?.trim() === "---") {
-      return { bodyStartLine: i + 2, lines: allLines.slice(i + 1) };
+      const bodyRaw = allLines.slice(i + 1).join("\n");
+      return {
+        bodyStartLine: i + 2,
+        lines: stripClosedHtmlCommentsPreservingLines(bodyRaw).split(/\r?\n/),
+      };
     }
   }
-  return { bodyStartLine: 1, lines: allLines };
+  return {
+    bodyStartLine: 1,
+    lines: stripClosedHtmlCommentsPreservingLines(content).split(/\r?\n/),
+  };
 }
 
 function extractFromMcpItem(item: DiscoveredItem): ExtractionResult {
@@ -235,7 +249,7 @@ function extractFromSkillItem(item: DiscoveredItem, options?: ExtractOptions): E
         relFile: rel,
         content: extraContent,
         bodyStartLine: 1,
-        lines: extraContent.split(/\r?\n/),
+        lines: stripClosedHtmlCommentsPreservingLines(extraContent).split(/\r?\n/),
       });
     } catch {
       // Unreadable auxiliary file does not abort SKILL.md extraction.
@@ -245,20 +259,9 @@ function extractFromSkillItem(item: DiscoveredItem, options?: ExtractOptions): E
   const descLower = (item.skillMeta?.description ?? "").toLowerCase();
 
   for (const fileEntry of filesToScan) {
-    let inHtmlComment = false;
     for (let idx = 0; idx < fileEntry.lines.length; idx++) {
       const line = fileEntry.lines[idx] ?? "";
       const lineNumber = fileEntry.bodyStartLine + idx;
-
-      if (line.includes("<!--")) {
-        inHtmlComment = true;
-      }
-      if (inHtmlComment) {
-        if (line.includes("-->")) {
-          inHtmlComment = false;
-        }
-        continue;
-      }
 
       if (NEGATIVE_DIRECTIVE_RE.test(line)) {
         continue;

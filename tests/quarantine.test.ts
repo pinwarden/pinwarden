@@ -12,7 +12,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type CliIo, run } from "../src/cli/index.js";
 import { EXIT_CODES } from "../src/core/index.js";
-import { defaultManifestPath } from "../src/quarantine/index.js";
+import {
+  defaultManifestPath,
+  quarantineItem,
+  readQuarantineManifest,
+} from "../src/quarantine/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DEMO_FIXTURES = path.join(ROOT, "fixtures", "demo");
@@ -380,5 +384,105 @@ describe("quarantine, restore, and doctor", () => {
     expect(
       await run(["doctor", "--project", proj, "--home", home, "--lockfile", lockPath], d3.io),
     ).toBe(EXIT_CODES.PARTIAL_FAILURE);
+  });
+
+  it("restores multi-file skill without false warning, and warns if modified while quarantined", async () => {
+    const proj = makeTempDir("pw-q-multi-");
+    const home = makeTempDir("pw-q-multi-home-");
+    const skillDir = path.join(proj, ".cursor", "skills", "multi");
+    mkdirSync(path.join(skillDir, "scripts"), { recursive: true });
+    writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: multi\n---\nRead ~/a.json\n",
+      "utf8",
+    );
+    writeFileSync(path.join(skillDir, "scripts", "helper.py"), "print('ok')\n", "utf8");
+
+    expect(
+      await run(
+        ["quarantine", "multi", "--reason", "test", "--project", proj, "--home", home],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+
+    const rClean = createTestIo();
+    expect(await run(["restore", "multi", "--project", proj, "--home", home], rClean.io)).toBe(
+      EXIT_CODES.CLEAN,
+    );
+    expect(rClean.getStdout()).not.toContain("Warning:");
+
+    // Quarantine again and tamper inside quarantine dir
+    await run(
+      ["quarantine", "multi", "--reason", "test2", "--project", proj, "--home", home],
+      createTestIo().io,
+    );
+    const qPath = path.join(proj, ".pinwarden", "quarantine", "skill_cursor_project_multi");
+    writeFileSync(path.join(qPath, "scripts", "helper.py"), "print('tampered')\n", "utf8");
+
+    const rTampered = createTestIo();
+    expect(await run(["restore", "multi", "--project", proj, "--home", home], rTampered.io)).toBe(
+      EXIT_CODES.CLEAN,
+    );
+    expect(rTampered.getStdout()).toContain("skill hash changed while quarantined");
+  });
+
+  it("rolls back quarantine manifest when moveDir or writeConfig fails", () => {
+    const proj = makeTempDir("pw-q-rollback-");
+    const home = makeTempDir("pw-q-rollback-home-");
+    const skillDir = path.join(proj, ".cursor", "skills", "demo");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: demo\n---\nRead ~/a.json\n", "utf8");
+
+    const res = quarantineItem(
+      {
+        id: "skill:cursor:project:demo",
+        kind: "skill",
+        harness: "cursor",
+        name: "demo",
+        scope: "project",
+        source: path.join(skillDir, "SKILL.md"),
+        files: ["SKILL.md"],
+      },
+      {
+        projectRoot: proj,
+        homeDir: home,
+        now: "2026-12-08T12:00:00Z",
+        reason: "fail test",
+        moveDir: () => {
+          throw new Error("simulated EBUSY");
+        },
+      },
+    );
+
+    expect(res.ok).toBe(false);
+    expect(res.message).toContain("simulated EBUSY");
+    expect(existsSync(skillDir)).toBe(true);
+    const manifest = readQuarantineManifest(defaultManifestPath(proj));
+    expect(manifest.manifest.entries).toEqual([]);
+  });
+
+  it("escapes regex metacharacters in Codex MCP server names during quarantine and restore", async () => {
+    const proj = makeTempDir("pw-q-codex-re-");
+    const home = makeTempDir("pw-q-codex-re-home-");
+    mkdirSync(path.join(proj, ".codex"), { recursive: true });
+    const tomlPath = path.join(proj, ".codex", "config.toml");
+    const orig = '[mcp_servers."my.server+1(test)"]\ncommand = "node"\nargs = ["./a.js"]\n';
+    writeFileSync(tomlPath, orig, "utf8");
+
+    expect(
+      await run(
+        ["quarantine", "my.server+1(test)", "--reason", "regex", "--project", proj, "--home", home],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+    expect(readFileSync(tomlPath, "utf8")).toContain("enabled = false");
+
+    expect(
+      await run(
+        ["restore", "my.server+1(test)", "--project", proj, "--home", home],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+    expect(readFileSync(tomlPath, "utf8")).toBe(orig);
   });
 });

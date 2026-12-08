@@ -19,6 +19,7 @@ export interface QuarantineEntry {
   mechanism: QuarantineMechanism;
   originalPath: string;
   quarantinedPath?: string | undefined;
+  files?: string[] | undefined;
   configPath?: string | undefined;
   previousEnabled?: boolean | undefined;
   wasInDisabledList?: boolean | undefined;
