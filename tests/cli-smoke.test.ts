@@ -32,6 +32,7 @@ describe("parseArgs", () => {
         json: false,
         noColor: false,
         force: false,
+        yes: false,
       },
       positionals: [],
     });
@@ -44,6 +45,7 @@ describe("parseArgs", () => {
         json: false,
         noColor: false,
         force: false,
+        yes: false,
       },
       positionals: [],
     });
@@ -56,6 +58,7 @@ describe("parseArgs", () => {
         json: true,
         noColor: false,
         force: false,
+        yes: false,
         harness: "codex",
       },
       positionals: ["scan"],
@@ -69,6 +72,7 @@ describe("parseArgs", () => {
         json: false,
         noColor: false,
         force: false,
+        yes: false,
       },
       positionals: ["scan", "--not-a-flag"],
     });
