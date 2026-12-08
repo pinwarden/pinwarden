@@ -4,7 +4,7 @@ export type ItemKind = "skill" | "mcp-server";
 
 export type ItemScope = "project" | "user";
 
-export type Confidence = "declared" | "observed" | "probed";
+export type Confidence = "declared" | "observed" | "probed" | "unknown";
 
 export interface McpToolSurface {
   name: string;
@@ -99,8 +99,11 @@ export interface Evidence {
   configKey?: string | undefined;
 }
 
+export type FlagSeverity = "high" | "medium" | "info";
+
 export interface RiskFlag {
   kind: RiskFlagKind;
+  severity: FlagSeverity;
   message: string;
   evidence: Evidence;
 }

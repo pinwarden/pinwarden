@@ -14,6 +14,7 @@ export type {
   DriftClass,
   Evidence,
   Finding,
+  FlagSeverity,
   HarnessId,
   ItemKind,
   ItemScope,
