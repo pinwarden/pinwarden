@@ -19,6 +19,7 @@ import {
   writeLockfileAtomic,
 } from "../lockfile/index.js";
 import { extractPermissions } from "../permissions/index.js";
+import { defaultManifestPath, readQuarantineManifest } from "../quarantine/index.js";
 import { renderVerifyJson, renderVerifyTerminal, verifyAgainstLockfile } from "../verify/index.js";
 import type { ParsedFlags } from "./args.js";
 
@@ -159,12 +160,21 @@ export async function runVerifyOrDiff(
   const singleItemId =
     targetPath !== undefined && currentItems.length === 1 ? currentItems[0]?.id : undefined;
 
+  const manifestRes = readQuarantineManifest(defaultManifestPath(projectRoot));
+  const quarantinedEntries = new Map(
+    manifestRes.manifest.entries.map((e) => [
+      e.id,
+      { reason: e.reason, quarantinedAt: e.quarantinedAt },
+    ]),
+  );
+
   const result = verifyAgainstLockfile({
     lockfile: lockRes.lockfile,
     currentItems,
     now,
     allowContentChange: flags.allowContentChange,
     singleItemId,
+    quarantinedEntries,
   });
 
   const ctx = {

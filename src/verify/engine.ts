@@ -30,6 +30,7 @@ export interface VerifyItemResult {
   remedy: string;
   snoozed?: { until: string; reason: string } | undefined;
   snoozeNote?: string | undefined;
+  quarantined?: { reason: string; quarantinedAt: string } | undefined;
 }
 
 export interface VerifySummary {
@@ -37,6 +38,7 @@ export interface VerifySummary {
   unchanged: number;
   drifted: number;
   snoozed: number;
+  quarantined: number;
   blocking: number;
   warning: number;
   info: number;
@@ -220,6 +222,7 @@ export interface VerifyOptions {
   now: string;
   allowContentChange?: boolean | undefined;
   singleItemId?: string | undefined;
+  quarantinedEntries?: ReadonlyMap<string, { reason: string; quarantinedAt: string }> | undefined;
 }
 
 export function verifyAgainstLockfile(options: VerifyOptions): VerifyResult {
@@ -233,10 +236,30 @@ export function verifyAgainstLockfile(options: VerifyOptions): VerifyResult {
   const prevMap = new Map(lockItems.map((i) => [i.id, i]));
   const nextMap = new Map(options.currentItems.map((i) => [i.id, i]));
   const snoozeMap = new Map((options.lockfile.snoozes ?? []).map((s) => [s.itemId, s]));
+  const qMap = options.quarantinedEntries;
 
   const results: VerifyItemResult[] = [];
 
   for (const next of [...options.currentItems].sort((a, b) => compareCodePoints(a.id, b.id))) {
+    const qInfo = qMap?.get(next.id);
+    if (qInfo) {
+      results.push({
+        id: next.id,
+        name: next.name,
+        kind: next.kind,
+        harness: next.harness,
+        scope: next.scope,
+        source: next.source,
+        driftClass: "unchanged",
+        severity: "info",
+        permissionChanges: [],
+        hashChanges: [],
+        remedy: `Restore when ready: pinwarden restore ${next.id}`,
+        quarantined: qInfo,
+      });
+      continue;
+    }
+
     const prev = prevMap.get(next.id);
     if (!prev) {
       const added: VerifyItemResult = {
@@ -271,6 +294,25 @@ export function verifyAgainstLockfile(options: VerifyOptions): VerifyResult {
 
   for (const prev of [...lockItems].sort((a, b) => compareCodePoints(a.id, b.id))) {
     if (!nextMap.has(prev.id)) {
+      const qInfo = qMap?.get(prev.id);
+      if (qInfo) {
+        results.push({
+          id: prev.id,
+          name: prev.name,
+          kind: prev.kind,
+          harness: prev.harness,
+          scope: prev.scope,
+          source: prev.source,
+          driftClass: "unchanged",
+          severity: "info",
+          permissionChanges: [],
+          hashChanges: [],
+          remedy: `Restore when ready: pinwarden restore ${prev.id}`,
+          quarantined: qInfo,
+        });
+        continue;
+      }
+
       const removed: VerifyItemResult = {
         id: prev.id,
         name: prev.name,
@@ -291,11 +333,17 @@ export function verifyAgainstLockfile(options: VerifyOptions): VerifyResult {
   let unchanged = 0;
   let drifted = 0;
   let snoozed = 0;
+  let quarantined = 0;
   let blocking = 0;
   let warning = 0;
   let info = 0;
 
   for (const r of results) {
+    if (r.quarantined) {
+      quarantined++;
+      info++;
+      continue;
+    }
     if (r.driftClass === "unchanged") {
       unchanged++;
       continue;
@@ -319,6 +367,7 @@ export function verifyAgainstLockfile(options: VerifyOptions): VerifyResult {
       unchanged,
       drifted,
       snoozed,
+      quarantined,
       blocking,
       warning,
       info,

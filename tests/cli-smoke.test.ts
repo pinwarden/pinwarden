@@ -159,10 +159,10 @@ describe("CLI run()", () => {
 
   it("exits 2 with clear message for known-but-unimplemented command", async () => {
     const { io, getStdout, getStderr } = createTestIo();
-    const code = await run(["doctor"], io);
+    const code = await run(["update"], io);
     expect(code).toBe(EXIT_CODES.USAGE);
     expect(getStdout()).toBe("");
-    expect(getStderr()).toContain("doctor");
+    expect(getStderr()).toContain("update");
     expect(getStderr()).toContain("not implemented yet");
   });
 

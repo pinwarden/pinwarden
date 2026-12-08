@@ -38,7 +38,7 @@ function scanCodexConfig(
     return;
   }
 
-  // TODO-VERIFY: confirm Codex TOML disable key (`enabled = false`) against official openai/codex docs.
+  // `enabled = false` in [mcp_servers.<name>] disables the server in Codex.
   items.push(
     ...extractMcpItemsFromRecord(
       parsed.value.mcp_servers,

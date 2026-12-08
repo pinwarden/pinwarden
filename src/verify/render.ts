@@ -58,8 +58,9 @@ export function renderVerifyTerminal(ctx: VerifyRenderContext): string {
   const lines: string[] = [];
 
   if (summary.blocking === 0 && summary.warning === 0 && errors.length === 0) {
+    const qNote = summary.quarantined > 0 ? `, ${summary.quarantined} quarantined` : "";
     lines.push(
-      `Pinwarden ${version} (${command}) — no blocking drift (${summary.unchanged} unchanged, ${summary.snoozed} snoozed, ${summary.info} info).`,
+      `Pinwarden ${version} (${command}) — no blocking drift (${summary.unchanged} unchanged, ${summary.snoozed} snoozed${qNote}, ${summary.info} info).`,
     );
   } else {
     lines.push(
@@ -67,10 +68,16 @@ export function renderVerifyTerminal(ctx: VerifyRenderContext): string {
     );
   }
 
-  const nonUnchanged = result.items.filter((i) => i.driftClass !== "unchanged");
+  const nonUnchanged = result.items.filter((i) => i.driftClass !== "unchanged" || i.quarantined);
   if (nonUnchanged.length > 0) {
     lines.push("");
     for (const item of nonUnchanged) {
+      if (item.quarantined) {
+        lines.push(`  [QUARANTINED] ${sanitizeText(item.name)} (${item.harness}, ${item.scope})`);
+        lines.push(`    reason: ${sanitizeText(item.quarantined.reason || "(none)")}`);
+        lines.push(`    restore: ${sanitizeText(item.remedy)}`);
+        continue;
+      }
       lines.push(...renderItemBlock(item, color));
     }
   }

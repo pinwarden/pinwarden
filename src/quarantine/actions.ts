@@ -1,0 +1,563 @@
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import path from "node:path";
+import { type DiscoveredItem, EXIT_CODES, type ExitCode } from "../core/index.js";
+import { parseStrictJson, parseTomlSubset } from "../discovery/index.js";
+import { buildLockfileItem, hashSkillDirectory } from "../lockfile/index.js";
+import { extractPermissions } from "../permissions/index.js";
+import {
+  defaultManifestPath,
+  defaultQuarantineDir,
+  type QuarantineEntry,
+  readQuarantineManifest,
+  writeFileAtomic,
+  writeQuarantineManifest,
+} from "./manifest.js";
+
+export interface QuarantineContext {
+  projectRoot: string;
+  homeDir: string;
+  now: string;
+  reason: string;
+  manifestPath?: string | undefined;
+}
+
+export interface QuarantineActionResult {
+  ok: boolean;
+  exitCode: ExitCode;
+  message: string;
+  entry?: QuarantineEntry | undefined;
+  warnings?: string[] | undefined;
+}
+
+function safeDirSegment(id: string): string {
+  return id.replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+
+function resolveAbsPath(rawPath: string, projectRoot: string, homeDir: string): string {
+  if (rawPath === "~") return homeDir;
+  if (rawPath.startsWith("~/")) return path.join(homeDir, rawPath.slice(2));
+  if (path.isAbsolute(rawPath)) return rawPath;
+  return path.resolve(projectRoot, rawPath);
+}
+
+function moveDirAtomicOrCopy(srcDir: string, destDir: string): void {
+  mkdirSync(path.dirname(destDir), { recursive: true });
+  try {
+    renameSync(srcDir, destDir);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code !== "EXDEV") {
+      throw err;
+    }
+    // Cross-device move: copy completely first, then remove source only after copy succeeds.
+    cpSync(srcDir, destDir, { recursive: true });
+    rmSync(srcDir, { recursive: true, force: true });
+  }
+}
+
+function redactMcpEntry(entry: Record<string, unknown>): {
+  redacted: Record<string, unknown>;
+  redactedKeys: string[];
+} {
+  const copy: Record<string, unknown> = { ...entry };
+  const redactedKeys: string[] = [];
+
+  if (typeof entry.env === "object" && entry.env !== null && !Array.isArray(entry.env)) {
+    const envCopy: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(entry.env as Record<string, unknown>)) {
+      if (typeof v === "string" && /^\$\{env:[^}]+\}$/.test(v)) {
+        envCopy[k] = v;
+      } else {
+        envCopy[k] = "__PINWARDEN_REDACTED__";
+        redactedKeys.push(k);
+      }
+    }
+    copy.env = envCopy;
+  }
+
+  return { redacted: copy, redactedKeys: redactedKeys.sort() };
+}
+
+function setCodexMcpEnabled(
+  tomlContent: string,
+  serverName: string,
+  targetEnabled: boolean | "remove",
+):
+  | { ok: true; content: string; previousEnabled?: boolean | undefined }
+  | { ok: false; error: string } {
+  const lines = tomlContent.split(/\r?\n/);
+  const eol = tomlContent.includes("\r\n") ? "\r\n" : "\n";
+  const headerRe = new RegExp(
+    `^\\s*\\[mcp_servers\\.(?:"${serverName}"|${serverName})\\]\\s*(?:#.*)?$`,
+  );
+
+  let headerIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (headerRe.test(lines[i] ?? "")) {
+      headerIdx = i;
+      break;
+    }
+  }
+  if (headerIdx === -1) {
+    return {
+      ok: false,
+      error: `Could not locate [mcp_servers.${serverName}] in Codex config.toml`,
+    };
+  }
+
+  let sectionEnd = lines.length;
+  for (let i = headerIdx + 1; i < lines.length; i++) {
+    if (/^\s*\[/.test(lines[i] ?? "")) {
+      sectionEnd = i;
+      break;
+    }
+  }
+
+  let enabledIdx = -1;
+  let previousEnabled: boolean | undefined;
+  for (let i = headerIdx + 1; i < sectionEnd; i++) {
+    const m = /^\s*enabled\s*=\s*(true|false)\s*(?:#.*)?$/.exec(lines[i] ?? "");
+    if (m?.[1]) {
+      enabledIdx = i;
+      previousEnabled = m[1] === "true";
+      break;
+    }
+  }
+
+  if (targetEnabled === "remove") {
+    if (enabledIdx !== -1) {
+      lines.splice(enabledIdx, 1);
+    }
+    return { ok: true, content: lines.join(eol), previousEnabled };
+  }
+
+  if (enabledIdx !== -1) {
+    lines[enabledIdx] = `enabled = ${String(targetEnabled)}`;
+  } else {
+    lines.splice(headerIdx + 1, 0, `enabled = ${String(targetEnabled)}`);
+  }
+
+  return { ok: true, content: lines.join(eol), previousEnabled };
+}
+
+export function quarantineItem(
+  item: DiscoveredItem,
+  ctx: QuarantineContext,
+): QuarantineActionResult {
+  const manifestPath = ctx.manifestPath ?? defaultManifestPath(ctx.projectRoot);
+  const manifestRes = readQuarantineManifest(manifestPath);
+  if (!manifestRes.ok) {
+    return {
+      ok: false,
+      exitCode: EXIT_CODES.USAGE,
+      message: manifestRes.error ?? "Invalid quarantine manifest",
+    };
+  }
+
+  if (manifestRes.manifest.entries.some((e) => e.id === item.id)) {
+    return {
+      ok: false,
+      exitCode: EXIT_CODES.USAGE,
+      message: `Item "${item.id}" is already quarantined.`,
+    };
+  }
+
+  const ext = extractPermissions(item, { homeDir: ctx.homeDir, projectRoot: ctx.projectRoot });
+  const locked = buildLockfileItem(item, ext, {
+    now: ctx.now,
+    projectRoot: ctx.projectRoot,
+    homeDir: ctx.homeDir,
+    reason: ctx.reason,
+  });
+
+  if (item.kind === "skill") {
+    const absSkillMd = resolveAbsPath(item.source, ctx.projectRoot, ctx.homeDir);
+    const skillDir =
+      path.basename(absSkillMd) === "SKILL.md" ? path.dirname(absSkillMd) : absSkillMd;
+    if (!existsSync(skillDir)) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Skill directory not found: ${skillDir}`,
+      };
+    }
+
+    const quarantineRoot = path.join(
+      defaultQuarantineDir(ctx.projectRoot),
+      "quarantine",
+      safeDirSegment(item.id),
+    );
+    if (existsSync(quarantineRoot)) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Quarantine destination already exists: ${quarantineRoot}`,
+      };
+    }
+
+    const entry: QuarantineEntry = {
+      id: item.id,
+      harness: item.harness,
+      kind: item.kind,
+      name: item.name,
+      scope: item.scope,
+      mechanism: "move-skill-dir",
+      originalPath: skillDir,
+      quarantinedPath: quarantineRoot,
+      contentHash: locked.contentHash,
+      permissionHash: locked.permissionHash,
+      reason: ctx.reason,
+      quarantinedAt: ctx.now,
+    };
+
+    // Write manifest before moving so a mid-failure still records intent, then move.
+    manifestRes.manifest.entries.push(entry);
+    writeQuarantineManifest(manifestPath, manifestRes.manifest);
+    moveDirAtomicOrCopy(skillDir, quarantineRoot);
+
+    return {
+      ok: true,
+      exitCode: EXIT_CODES.CLEAN,
+      message: `Quarantined skill ${item.id} -> ${quarantineRoot}`,
+      entry,
+    };
+  }
+
+  // MCP Server quarantine per harness
+  if (item.harness === "claude-code") {
+    const settingsPath =
+      item.scope === "project"
+        ? path.join(ctx.projectRoot, ".claude", "settings.json")
+        : path.join(ctx.homeDir, ".claude.json");
+
+    let settingsObj: Record<string, unknown> = {};
+    if (existsSync(settingsPath)) {
+      const parsed = parseStrictJson<Record<string, unknown>>(
+        readFileSync(settingsPath, "utf8"),
+        settingsPath,
+      );
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          exitCode: EXIT_CODES.USAGE,
+          message: `Cannot edit malformed Claude config "${settingsPath}" (${parsed.error.message}). Disable "${item.name}" manually.`,
+        };
+      }
+      settingsObj = parsed.value;
+    }
+
+    const existingList = Array.isArray(settingsObj.disabledMcpjsonServers)
+      ? settingsObj.disabledMcpjsonServers.filter((x): x is string => typeof x === "string")
+      : [];
+    const wasInList = existingList.includes(item.name);
+    const nextList = wasInList ? existingList : [...existingList, item.name];
+    settingsObj.disabledMcpjsonServers = nextList;
+
+    const entry: QuarantineEntry = {
+      id: item.id,
+      harness: item.harness,
+      kind: item.kind,
+      name: item.name,
+      scope: item.scope,
+      mechanism: "claude-disabled-list",
+      originalPath: resolveAbsPath(item.source, ctx.projectRoot, ctx.homeDir),
+      configPath: settingsPath,
+      wasInDisabledList: wasInList,
+      contentHash: locked.contentHash,
+      permissionHash: locked.permissionHash,
+      reason: ctx.reason,
+      quarantinedAt: ctx.now,
+    };
+
+    manifestRes.manifest.entries.push(entry);
+    writeQuarantineManifest(manifestPath, manifestRes.manifest);
+    writeFileAtomic(settingsPath, `${JSON.stringify(settingsObj, null, 2)}\n`);
+
+    return {
+      ok: true,
+      exitCode: EXIT_CODES.CLEAN,
+      message: `Disabled Claude Code MCP server "${item.name}" in ${settingsPath}`,
+      entry,
+    };
+  }
+
+  if (item.harness === "codex") {
+    const configPath = resolveAbsPath(item.source, ctx.projectRoot, ctx.homeDir);
+    if (!existsSync(configPath)) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config not found: ${configPath}` };
+    }
+    const rawToml = readFileSync(configPath, "utf8");
+    const parsed = parseTomlSubset(rawToml, configPath);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Cannot edit malformed Codex config "${configPath}" (${parsed.error.message}). Disable "${item.name}" manually.`,
+      };
+    }
+
+    const edit = setCodexMcpEnabled(rawToml, item.name, false);
+    if (!edit.ok) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: edit.error };
+    }
+
+    const entry: QuarantineEntry = {
+      id: item.id,
+      harness: item.harness,
+      kind: item.kind,
+      name: item.name,
+      scope: item.scope,
+      mechanism: "codex-enabled-false",
+      originalPath: configPath,
+      configPath,
+      previousEnabled: edit.previousEnabled,
+      contentHash: locked.contentHash,
+      permissionHash: locked.permissionHash,
+      reason: ctx.reason,
+      quarantinedAt: ctx.now,
+    };
+
+    manifestRes.manifest.entries.push(entry);
+    writeQuarantineManifest(manifestPath, manifestRes.manifest);
+    writeFileAtomic(configPath, edit.content);
+
+    return {
+      ok: true,
+      exitCode: EXIT_CODES.CLEAN,
+      message: `Disabled Codex MCP server "${item.name}" (enabled = false) in ${configPath}`,
+      entry,
+    };
+  }
+
+  if (item.harness === "cursor") {
+    const configPath = resolveAbsPath(item.source, ctx.projectRoot, ctx.homeDir);
+    if (!existsSync(configPath)) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config not found: ${configPath}` };
+    }
+    const parsed = parseStrictJson<Record<string, unknown>>(
+      readFileSync(configPath, "utf8"),
+      configPath,
+    );
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Cannot edit malformed Cursor config "${configPath}" (${parsed.error.message}). Remove "${item.name}" manually.`,
+      };
+    }
+
+    const mcpServers = parsed.value.mcpServers as Record<string, unknown> | undefined;
+    const rawServer = mcpServers?.[item.name];
+    if (
+      !mcpServers ||
+      typeof rawServer !== "object" ||
+      rawServer === null ||
+      Array.isArray(rawServer)
+    ) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `MCP entry "${item.name}" not found in ${configPath}`,
+      };
+    }
+
+    const { redacted, redactedKeys } = redactMcpEntry(rawServer as Record<string, unknown>);
+    const nextServers = { ...mcpServers };
+    delete nextServers[item.name];
+    parsed.value.mcpServers = nextServers;
+
+    const entry: QuarantineEntry = {
+      id: item.id,
+      harness: item.harness,
+      kind: item.kind,
+      name: item.name,
+      scope: item.scope,
+      mechanism: "cursor-backup-remove",
+      originalPath: configPath,
+      configPath,
+      backedUpEntry: redacted,
+      redactedEnvKeys: redactedKeys,
+      contentHash: locked.contentHash,
+      permissionHash: locked.permissionHash,
+      reason: ctx.reason,
+      quarantinedAt: ctx.now,
+    };
+
+    manifestRes.manifest.entries.push(entry);
+    writeQuarantineManifest(manifestPath, manifestRes.manifest);
+    writeFileAtomic(configPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
+
+    return {
+      ok: true,
+      exitCode: EXIT_CODES.CLEAN,
+      message: `Quarantined Cursor MCP server "${item.name}" (backed up with env values redacted) from ${configPath}`,
+      entry,
+      ...(redactedKeys.length > 0
+        ? {
+            warnings: [
+              `Literal env value(s) for [${redactedKeys.join(", ")}] were redacted in quarantine manifest.`,
+            ],
+          }
+        : {}),
+    };
+  }
+
+  return {
+    ok: false,
+    exitCode: EXIT_CODES.USAGE,
+    message: `OpenClaw MCP quarantine via JSON5 editing is not automated to preserve comments; disable "${item.name}" manually in ~/.openclaw/openclaw.json.`,
+  };
+}
+
+export function restoreItem(
+  targetIdOrName: string,
+  ctx: Omit<QuarantineContext, "reason">,
+): QuarantineActionResult {
+  const manifestPath = ctx.manifestPath ?? defaultManifestPath(ctx.projectRoot);
+  const manifestRes = readQuarantineManifest(manifestPath);
+  if (!manifestRes.ok) {
+    return {
+      ok: false,
+      exitCode: EXIT_CODES.USAGE,
+      message: manifestRes.error ?? "Invalid quarantine manifest",
+    };
+  }
+
+  const matches = manifestRes.manifest.entries.filter(
+    (e) => e.id === targetIdOrName || e.name === targetIdOrName,
+  );
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      exitCode: EXIT_CODES.USAGE,
+      message: `Item "${targetIdOrName}" is not quarantined.`,
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      exitCode: EXIT_CODES.USAGE,
+      message: `Multiple quarantined items match "${targetIdOrName}". Specify full id: ${matches.map((m) => m.id).join(", ")}`,
+    };
+  }
+
+  const entry = matches[0];
+  if (!entry) {
+    return { ok: false, exitCode: EXIT_CODES.USAGE, message: "Quarantine entry missing" };
+  }
+
+  const warnings: string[] = [];
+
+  if (entry.mechanism === "move-skill-dir") {
+    if (!entry.quarantinedPath || !existsSync(entry.quarantinedPath)) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Quarantined directory missing: ${entry.quarantinedPath ?? "unknown"}`,
+      };
+    }
+    if (existsSync(entry.originalPath)) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Conflict: "${entry.originalPath}" already exists. Refusing to overwrite; both copies preserved.`,
+      };
+    }
+
+    moveDirAtomicOrCopy(entry.quarantinedPath, entry.originalPath);
+
+    // Verify hash after restore
+    const hashed = hashSkillDirectory(entry.originalPath, ["SKILL.md"]);
+    if (hashed.contentHash !== entry.contentHash) {
+      warnings.push(
+        `Warning: SKILL.md hash changed while quarantined (expected ${entry.contentHash.slice(0, 19)}, got ${hashed.contentHash.slice(0, 19)}).`,
+      );
+    }
+  } else if (entry.mechanism === "claude-disabled-list") {
+    const cfgPath = entry.configPath;
+    if (!cfgPath || !existsSync(cfgPath)) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config missing: ${cfgPath ?? ""}` };
+    }
+    const parsed = parseStrictJson<Record<string, unknown>>(readFileSync(cfgPath, "utf8"), cfgPath);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Cannot restore into malformed config "${cfgPath}" (${parsed.error.message}).`,
+      };
+    }
+    if (!entry.wasInDisabledList && Array.isArray(parsed.value.disabledMcpjsonServers)) {
+      parsed.value.disabledMcpjsonServers = parsed.value.disabledMcpjsonServers.filter(
+        (x) => x !== entry.name,
+      );
+    }
+    writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
+  } else if (entry.mechanism === "codex-enabled-false") {
+    const cfgPath = entry.configPath;
+    if (!cfgPath || !existsSync(cfgPath)) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config missing: ${cfgPath ?? ""}` };
+    }
+    const rawToml = readFileSync(cfgPath, "utf8");
+    const parsed = parseTomlSubset(rawToml, cfgPath);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Cannot restore into malformed Codex config "${cfgPath}" (${parsed.error.message}).`,
+      };
+    }
+    const target = entry.previousEnabled === undefined ? "remove" : entry.previousEnabled;
+    const edit = setCodexMcpEnabled(rawToml, entry.name, target);
+    if (!edit.ok) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: edit.error };
+    }
+    writeFileAtomic(cfgPath, edit.content);
+  } else if (entry.mechanism === "cursor-backup-remove") {
+    const cfgPath = entry.configPath;
+    if (!cfgPath || !existsSync(cfgPath)) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config missing: ${cfgPath ?? ""}` };
+    }
+    const parsed = parseStrictJson<Record<string, unknown>>(readFileSync(cfgPath, "utf8"), cfgPath);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Cannot restore into malformed Cursor config "${cfgPath}" (${parsed.error.message}).`,
+      };
+    }
+    const mcpServers = (parsed.value.mcpServers as Record<string, unknown> | undefined) ?? {};
+    if (Object.hasOwn(mcpServers, entry.name)) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Conflict: "${entry.name}" already exists in ${cfgPath}. Refusing to overwrite.`,
+      };
+    }
+    if (!entry.backedUpEntry) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `No backed-up entry found in manifest for "${entry.id}".`,
+      };
+    }
+    parsed.value.mcpServers = { ...mcpServers, [entry.name]: entry.backedUpEntry };
+    writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
+
+    if (entry.redactedEnvKeys && entry.redactedEnvKeys.length > 0) {
+      warnings.push(
+        `Restored "${entry.name}"; literal env value(s) for [${entry.redactedEnvKeys.join(", ")}] were redacted during quarantine and must be re-entered (or use \${env:KEY}).`,
+      );
+    }
+  }
+
+  manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
+  writeQuarantineManifest(manifestPath, manifestRes.manifest);
+
+  return {
+    ok: true,
+    exitCode: EXIT_CODES.CLEAN,
+    message: `Restored ${entry.id}`,
+    entry,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}

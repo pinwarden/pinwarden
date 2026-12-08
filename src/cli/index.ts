@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { EXIT_CODES, type ExitCode } from "../core/index.js";
 import { parseArgs } from "./args.js";
 import { runInitOrApprove } from "./lock.js";
+import { runDoctor, runQuarantine, runRestore } from "./quarantine.js";
 import { runScan } from "./scan.js";
 import { runSnooze, runVerifyOrDiff } from "./verify.js";
 
@@ -25,16 +26,16 @@ const COMMANDS: readonly { name: string; summary: string }[] = [
   { name: "verify [path]", summary: "Check installed items against pinwarden.lock" },
   { name: "diff [path]", summary: "Show permission and content diff against pinwarden.lock" },
   { name: "snooze <item>", summary: "Temporarily snooze drift for an item (--until, --reason)" },
-  { name: "quarantine", summary: "Reversibly disable a skill or MCP server (not yet implemented)" },
-  { name: "restore", summary: "Restore a quarantined item (not yet implemented)" },
+  { name: "quarantine <item>", summary: "Reversibly disable a skill or MCP server" },
+  { name: "restore <item>", summary: "Restore a quarantined item" },
   {
     name: "doctor",
-    summary: "Check environment, adapters, and quarantine state (not yet implemented)",
+    summary: "Check environment, lockfile, adapters, and quarantine state",
   },
   { name: "update", summary: "Migrate pinwarden.lock format version (not yet implemented)" },
 ];
 
-const UNIMPLEMENTED_COMMANDS = new Set(["quarantine", "restore", "doctor", "update"]);
+const UNIMPLEMENTED_COMMANDS = new Set(["update"]);
 
 function readPackageVersion(): string {
   const pkgUrl = new URL("../../package.json", import.meta.url);
@@ -137,6 +138,18 @@ export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Prom
 
   if (command === "snooze") {
     return runSnooze(parsed.flags, parsed.positionals[1], io);
+  }
+
+  if (command === "quarantine") {
+    return runQuarantine(parsed.flags, parsed.positionals[1], io);
+  }
+
+  if (command === "restore") {
+    return runRestore(parsed.flags, parsed.positionals[1], io);
+  }
+
+  if (command === "doctor") {
+    return runDoctor(parsed.flags, version, io);
   }
 
   if (UNIMPLEMENTED_COMMANDS.has(command)) {
