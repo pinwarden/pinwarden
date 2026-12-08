@@ -12,7 +12,7 @@ Discover installed skills and MCP servers (or inspect an uninstalled skill direc
 - `--json` — output `schemaVersion: 1` JSON to stdout
 - `--html <path>` — write a self-contained HTML report (refuses overwrite without `--force`)
 - `--force` — allow overwriting an existing `--html` file
-- `--harness <id>` — filter to `claude-code`, `codex`, `cursor`, or `openclaw`
+- `--harness <id>` — filter to `claude-code`, `codex`, `cursor`, `openclaw`, or `antigravity`
 - `--project <path>` — override project root directory
 - `--home <path>` — override home directory
 

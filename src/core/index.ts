@@ -26,3 +26,4 @@ export type {
   Severity,
   SkillMeta,
 } from "./types.js";
+export { HARNESS_IDS } from "./types.js";

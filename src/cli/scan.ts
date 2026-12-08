@@ -1,7 +1,13 @@
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type DiscoveredItem, EXIT_CODES, type ExitCode, type HarnessId } from "../core/index.js";
+import {
+  type DiscoveredItem,
+  EXIT_CODES,
+  type ExitCode,
+  HARNESS_IDS,
+  type HarnessId,
+} from "../core/index.js";
 import {
   ALL_ADAPTERS,
   type DiscoveryAdapter,
@@ -20,7 +26,7 @@ import {
 } from "../permissions/index.js";
 import type { ParsedFlags } from "./args.js";
 
-const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
+const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
 
 function compareItems(a: DiscoveredItem, b: DiscoveredItem): number {
   return (

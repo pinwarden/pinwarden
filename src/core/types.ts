@@ -1,4 +1,6 @@
-export type HarnessId = "claude-code" | "codex" | "cursor" | "openclaw";
+export const HARNESS_IDS = ["claude-code", "codex", "cursor", "openclaw", "antigravity"] as const;
+
+export type HarnessId = (typeof HARNESS_IDS)[number];
 
 export type ItemKind = "skill" | "mcp-server";
 

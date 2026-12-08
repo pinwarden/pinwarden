@@ -1,7 +1,13 @@
 import { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type DiscoveredItem, EXIT_CODES, type ExitCode, type HarnessId } from "../core/index.js";
+import {
+  type DiscoveredItem,
+  EXIT_CODES,
+  type ExitCode,
+  HARNESS_IDS,
+  type HarnessId,
+} from "../core/index.js";
 import {
   ALL_ADAPTERS,
   type DiscoveryAdapter,
@@ -83,7 +89,7 @@ export async function runQuarantine(
   const now = io.now ? io.now() : new Date().toISOString();
   const reason = flags.reason ?? "";
 
-  const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
+  const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
   let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
   if (flags.harness !== undefined) {
     if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
@@ -213,7 +219,7 @@ export async function runDoctor(
   const now = io.now ? io.now() : new Date().toISOString();
   const nowMs = Date.parse(now);
 
-  const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
+  const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
   let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
   if (flags.harness !== undefined) {
     if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
@@ -265,6 +271,28 @@ export async function runDoctor(
     "OpenClaw project-level config/mcporter.json sync is unverified and not scanned.",
     "OpenClaw MCP quarantine via JSON5 editing is manual to preserve file comments.",
   ];
+
+  const antigravityNotes: string[] = [];
+  if (existsSync(path.join(projectRoot, ".agent", "skills"))) {
+    antigravityNotes.push("Legacy Antigravity workspace skills directory present (.agent/skills).");
+  }
+  if (existsSync(path.join(homeDir, ".gemini", "antigravity", "skills"))) {
+    antigravityNotes.push(
+      "Legacy Antigravity global skills directory present (~/.gemini/antigravity/skills).",
+    );
+  }
+  if (existsSync(path.join(homeDir, ".gemini", "antigravity", "mcp_config.json"))) {
+    antigravityNotes.push(
+      "Legacy Antigravity global MCP config present (~/.gemini/antigravity/mcp_config.json).",
+    );
+  }
+  if (existsSync(path.join(projectRoot, ".agents", "hooks.json"))) {
+    antigravityNotes.push("Antigravity workspace hooks.json present (.agents/hooks.json).");
+  }
+  if (existsSync(path.join(homeDir, ".gemini", "config", "hooks.json"))) {
+    antigravityNotes.push("Antigravity global hooks.json present (~/.gemini/config/hooks.json).");
+  }
+  knownCaveats.push(...antigravityNotes);
 
   let exitCode: ExitCode = EXIT_CODES.CLEAN;
   if (lockStatus.status === "corrupt" || !manifestRes.ok) {

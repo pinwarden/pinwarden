@@ -3,7 +3,7 @@
 ## Assets Protected
 
 - Developer credentials on disk (`~/.ssh`, `~/.aws`, `.env`, tokens)
-- Agent harness configurations (`.mcp.json`, `.codex/config.toml`, `.cursor/mcp.json`, `~/.openclaw/openclaw.json`)
+- Agent harness configurations (`.mcp.json`, `.codex/config.toml`, `.cursor/mcp.json`, `~/.openclaw/openclaw.json`, `.agents/mcp_config.json`, `~/.gemini/config/mcp_config.json`)
 - Integrity of approved skill and MCP permission baselines (`pinwarden.lock`)
 
 ## What Pinwarden Catches

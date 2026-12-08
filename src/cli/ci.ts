@@ -7,7 +7,13 @@ import {
   renderPrComment,
   upsertStickyPrComment,
 } from "../ci/index.js";
-import { EXIT_CODES, type ExitCode, type HarnessId, type ItemScope } from "../core/index.js";
+import {
+  EXIT_CODES,
+  type ExitCode,
+  HARNESS_IDS,
+  type HarnessId,
+  type ItemScope,
+} from "../core/index.js";
 import { ALL_ADAPTERS, type DiscoveryAdapter, discoverAll } from "../discovery/index.js";
 import { buildLockfileItem, compareCodePoints, readLockfile } from "../lockfile/index.js";
 import { extractPermissions } from "../permissions/index.js";
@@ -46,7 +52,7 @@ export async function runBadge(flags: ParsedFlags, io: CiCliIo): Promise<ExitCod
   }
 
   let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
-  const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
+  const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
   if (flags.harness !== undefined) {
     if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
       io.stderr(

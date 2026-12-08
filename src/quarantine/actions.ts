@@ -252,11 +252,19 @@ export function quarantineItem(
       return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
     }
 
+    const warnings: string[] = [];
+    if (skillDir.replace(/\\/g, "/").includes("/.agents/skills/")) {
+      warnings.push(
+        "Shared skill directory (.agents/skills): moving it disables this skill for both Antigravity and Codex.",
+      );
+    }
+
     return {
       ok: true,
       exitCode: EXIT_CODES.CLEAN,
       message: `Quarantined skill ${item.id} -> ${quarantineRoot}`,
       entry,
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 
@@ -472,6 +480,79 @@ export function quarantineItem(
     };
   }
 
+  if (item.harness === "antigravity") {
+    const configPath = resolveAbsPath(item.source, ctx.projectRoot, ctx.homeDir);
+    if (!existsSync(configPath)) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config not found: ${configPath}` };
+    }
+    const parsed = parseStrictJson<Record<string, unknown>>(
+      readFileSync(configPath, "utf8"),
+      configPath,
+    );
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Cannot edit malformed Antigravity config "${configPath}" (${parsed.error.message}). Set "disabled": true manually.`,
+      };
+    }
+
+    const mcpServers = parsed.value.mcpServers as Record<string, unknown> | undefined;
+    const rawServer = mcpServers?.[item.name];
+    if (
+      !mcpServers ||
+      typeof rawServer !== "object" ||
+      rawServer === null ||
+      Array.isArray(rawServer)
+    ) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `MCP entry "${item.name}" not found in ${configPath}`,
+      };
+    }
+
+    const serverObj = rawServer as Record<string, unknown>;
+    const previousDisabled =
+      typeof serverObj.disabled === "boolean" ? serverObj.disabled : undefined;
+    serverObj.disabled = true;
+
+    const entry: QuarantineEntry = {
+      id: item.id,
+      harness: item.harness,
+      kind: item.kind,
+      name: item.name,
+      scope: item.scope,
+      mechanism: "antigravity-disabled-flag",
+      originalPath: configPath,
+      configPath,
+      previousEnabled: previousDisabled === undefined ? undefined : !previousDisabled,
+      contentHash: locked.contentHash,
+      permissionHash: locked.permissionHash,
+      reason: ctx.reason,
+      quarantinedAt: ctx.now,
+    };
+
+    const writeCfgFn = ctx.writeConfig ?? writeFileAtomic;
+    manifestRes.manifest.entries.push(entry);
+    writeQuarantineManifest(manifestPath, manifestRes.manifest);
+    try {
+      writeCfgFn(configPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
+    } catch (err) {
+      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
+      writeQuarantineManifest(manifestPath, manifestRes.manifest);
+      const msg = err instanceof Error ? err.message : "Failed to write Antigravity config";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
+
+    return {
+      ok: true,
+      exitCode: EXIT_CODES.CLEAN,
+      message: `Disabled Antigravity MCP server "${item.name}" (disabled = true) in ${configPath}`,
+      entry,
+    };
+  }
+
   return {
     ok: false,
     exitCode: EXIT_CODES.USAGE,
@@ -623,6 +704,40 @@ export function restoreItem(
         `Restored "${entry.name}"; literal header value(s) for [${entry.redactedHeaderKeys.join(", ")}] were redacted during quarantine and must be re-entered (or use \${env:KEY}).`,
       );
     }
+  } else if (entry.mechanism === "antigravity-disabled-flag") {
+    const cfgPath = entry.configPath;
+    if (!cfgPath || !existsSync(cfgPath)) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config missing: ${cfgPath ?? ""}` };
+    }
+    const parsed = parseStrictJson<Record<string, unknown>>(readFileSync(cfgPath, "utf8"), cfgPath);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `Cannot restore into malformed Antigravity config "${cfgPath}" (${parsed.error.message}).`,
+      };
+    }
+    const mcpServers = parsed.value.mcpServers as Record<string, unknown> | undefined;
+    const rawServer = mcpServers?.[entry.name];
+    if (
+      !mcpServers ||
+      typeof rawServer !== "object" ||
+      rawServer === null ||
+      Array.isArray(rawServer)
+    ) {
+      return {
+        ok: false,
+        exitCode: EXIT_CODES.USAGE,
+        message: `MCP entry "${entry.name}" not found in ${cfgPath}`,
+      };
+    }
+    const serverObj = rawServer as Record<string, unknown>;
+    if (entry.previousEnabled === undefined) {
+      delete serverObj.disabled;
+    } else {
+      serverObj.disabled = !entry.previousEnabled;
+    }
+    writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
   }
 
   manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);

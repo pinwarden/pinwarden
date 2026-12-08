@@ -142,7 +142,7 @@ export function formatHelpText(): string {
     "  --out <path>            Output path for badge SVG (default: ./pinwarden-badge.svg)",
     "  --keep                  Keep temporary directory after pinwarden demo",
     "  --scope <scope>         Filter scope: project, user, or all (init, approve, verify, diff, badge)",
-    "  --harness <id>          Filter to one harness (claude-code, codex, cursor, openclaw)",
+    "  --harness <id>          Filter to one harness (claude-code, codex, cursor, openclaw, antigravity)",
     "  --project <path>        Override project root directory",
     "  --home <path>           Override home directory",
     "  --no-color              Disable ANSI color output",

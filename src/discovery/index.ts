@@ -1,5 +1,6 @@
 export {
   ALL_ADAPTERS,
+  antigravityAdapter,
   claudeCodeAdapter,
   codexAdapter,
   cursorAdapter,

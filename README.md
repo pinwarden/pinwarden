@@ -72,6 +72,7 @@ Pinwarden 0.0.1 (verify) — drift detected: 1 blocking, 0 warning, 0 snoozed, 0
 | **Codex** | `.codex/config.toml`, `$CODEX_HOME/config.toml`, `.agents/skills/`, `~/.agents/skills/` | Skill dir move; MCP via `enabled = false` in `config.toml` | Zero-dep TOML subset parser; unsupported TOML syntax errors with line number |
 | **Cursor** | `.cursor/mcp.json`, `~/.cursor/mcp.json`, `.cursor/skills/`, `~/.cursor/skills/` | Skill dir move; MCP backup-and-remove from `mcp.json` | Literal `env` values are redacted in `.pinwarden/quarantine.json` (`${env:VAR}` kept) |
 | **OpenClaw** | `~/.openclaw/openclaw.json` (JSON5), `skills.load.extraDirs`, `skills.entries` | Skill dir move | OpenClaw MCP quarantine via JSON5 editing is manual to preserve comments; `config/mcporter.json` not yet supported |
+| **Antigravity** | `.agents/skills/` (`.agent/skills/` legacy), `.agents/mcp_config.json`, `~/.gemini/{config,antigravity,antigravity-cli}/` | Skill dir move; MCP via `"disabled": true` in `mcp_config.json` | `.agents/skills/` is shared with Codex (moving disables for both); rules & `hooks.json` surfaced in `doctor` |
 
 ## How It Works & Non-Goals
 

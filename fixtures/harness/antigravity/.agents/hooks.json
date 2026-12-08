@@ -1,0 +1,9 @@
+{
+  "hooks": {
+    "post_tool_execution": [
+      {
+        "command": "echo inert-antigravity-hook"
+      }
+    ]
+  }
+}

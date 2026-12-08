@@ -5,6 +5,7 @@ import {
   type DiscoveredItem,
   EXIT_CODES,
   type ExitCode,
+  HARNESS_IDS,
   type HarnessId,
   type ItemScope,
 } from "../core/index.js";
@@ -29,7 +30,7 @@ import { defaultManifestPath, readQuarantineManifest } from "../quarantine/index
 import { renderVerifyJson, renderVerifyTerminal, verifyAgainstLockfile } from "../verify/index.js";
 import type { ParsedFlags } from "./args.js";
 
-const VALID_HARNESSES = new Set<HarnessId>(["claude-code", "codex", "cursor", "openclaw"]);
+const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
 
 export interface VerifyCliIo {
   stdout: (text: string) => void;

@@ -209,7 +209,13 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
  */
 export function extractMcpConfigEntry(raw: Record<string, unknown>): McpConfigEntry {
   const url =
-    typeof raw.url === "string" ? raw.url : typeof raw.endpoint === "string" ? raw.endpoint : null;
+    typeof raw.url === "string"
+      ? raw.url
+      : typeof raw.serverUrl === "string"
+        ? raw.serverUrl
+        : typeof raw.endpoint === "string"
+          ? raw.endpoint
+          : null;
 
   let transport: McpConfigEntry["transport"] = "stdio";
   if (raw.type === "http" || raw.type === "sse" || raw.type === "ws" || raw.type === "stdio") {

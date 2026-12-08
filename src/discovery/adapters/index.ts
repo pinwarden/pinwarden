@@ -1,5 +1,6 @@
 import type { DiscoveredItem } from "../../core/index.js";
 import type { DiscoveryAdapter, DiscoveryOptions, DiscoveryResult, SourceError } from "../types.js";
+import { antigravityAdapter } from "./antigravity.js";
 import { claudeCodeAdapter } from "./claude-code.js";
 import { codexAdapter } from "./codex.js";
 import { cursorAdapter } from "./cursor.js";
@@ -10,6 +11,7 @@ export const ALL_ADAPTERS: readonly DiscoveryAdapter[] = [
   codexAdapter,
   cursorAdapter,
   openclawAdapter,
+  antigravityAdapter,
 ];
 
 export async function discoverAll(
@@ -28,4 +30,4 @@ export async function discoverAll(
   return { items, errors };
 }
 
-export { claudeCodeAdapter, codexAdapter, cursorAdapter, openclawAdapter };
+export { antigravityAdapter, claudeCodeAdapter, codexAdapter, cursorAdapter, openclawAdapter };

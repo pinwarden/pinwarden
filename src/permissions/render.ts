@@ -137,12 +137,24 @@ export function renderTerminalReport(ctx: ReportContext): string {
   if (ctx.items.length === 0) {
     lines.push("No skills or MCP servers found.");
   } else {
+    const sourceHarnesses = new Map<string, Set<string>>();
+    for (const entry of ctx.items) {
+      const set = sourceHarnesses.get(entry.item.source) ?? new Set<string>();
+      set.add(entry.item.harness);
+      sourceHarnesses.set(entry.item.source, set);
+    }
+
     for (const entry of ctx.items) {
       const { item, extraction, flags } = entry;
       const kindLabel = item.kind === "skill" ? "skill" : "mcp";
       const disabledTag = item.enabled === false ? " [disabled]" : "";
+      const sharedOthers = [...(sourceHarnesses.get(item.source) ?? [])].filter(
+        (h) => h !== item.harness,
+      );
+      const sharedTag =
+        sharedOthers.length > 0 ? ` (shared source with: ${sharedOthers.join(", ")})` : "";
       lines.push(
-        `  ${sanitizeText(item.name)}  [${kindLabel}]  ${item.harness} (${item.scope})${disabledTag}`,
+        `  ${sanitizeText(item.name)}  [${kindLabel}]  ${item.harness} (${item.scope})${disabledTag}${sharedTag}`,
       );
       lines.push(`    source: ${sanitizeText(item.source)}`);
 

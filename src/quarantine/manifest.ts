@@ -8,7 +8,8 @@ export type QuarantineMechanism =
   | "move-skill-dir"
   | "claude-disabled-list"
   | "codex-enabled-false"
-  | "cursor-backup-remove";
+  | "cursor-backup-remove"
+  | "antigravity-disabled-flag";
 
 export interface QuarantineEntry {
   id: string;

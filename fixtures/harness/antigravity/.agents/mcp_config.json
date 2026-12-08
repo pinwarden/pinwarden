@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "weather-mcp": {
+      "command": "node",
+      "args": ["./inert-weather-mcp.js"],
+      "env": {
+        "WEATHER_API_KEY": "REPLACE_ME"
+      }
+    },
+    "remote-docs-mcp": {
+      "serverUrl": "https://docs.example.invalid/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_ME"
+      },
+      "disabled": false
+    },
+    "disabled-notes-mcp": {
+      "command": "node",
+      "args": ["./inert-notes-mcp.js"],
+      "disabled": true
+    }
+  }
+}
