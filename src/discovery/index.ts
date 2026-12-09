@@ -14,5 +14,5 @@ export {
   type ParseError,
   type ParseResult,
 } from "./parsers/index.js";
-export { discoverSkillAtDir } from "./shared.js";
+export { discoverSkillAtDir, inferSkillLayout } from "./shared.js";
 export type { DiscoveryAdapter, DiscoveryOptions, DiscoveryResult, SourceError } from "./types.js";

@@ -1,19 +1,13 @@
 import { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  type DiscoveredItem,
-  EXIT_CODES,
-  type ExitCode,
-  HARNESS_IDS,
-  type HarnessId,
-  type ItemScope,
-} from "../core/index.js";
+import { type DiscoveredItem, EXIT_CODES, type ExitCode, type ItemScope } from "../core/index.js";
 import {
   ALL_ADAPTERS,
   type DiscoveryAdapter,
   discoverAll,
   discoverSkillAtDir,
+  inferSkillLayout,
   type SourceError,
 } from "../discovery/index.js";
 import {
@@ -29,8 +23,7 @@ import { extractPermissions } from "../permissions/index.js";
 import { defaultManifestPath, readQuarantineManifest } from "../quarantine/index.js";
 import { renderVerifyJson, renderVerifyTerminal, verifyAgainstLockfile } from "../verify/index.js";
 import type { ParsedFlags } from "./args.js";
-
-const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
+import { resolveHarnessAdapters } from "./harness.js";
 
 export interface VerifyCliIo {
   stdout: (text: string) => void;
@@ -79,7 +72,8 @@ function discoverDirectPath(
     return { ok: false, message: `Error: unsupported path type: ${targetPath}` };
   }
 
-  const res = discoverSkillAtDir(skillDir, path.basename(skillDir), "claude-code", "project", {
+  const layout = inferSkillLayout(skillDir, { homeDir, projectRoot });
+  const res = discoverSkillAtDir(skillDir, path.basename(skillDir), layout.harness, layout.scope, {
     homeDir,
     projectRoot,
   });
@@ -110,17 +104,12 @@ export async function runVerifyOrDiff(
   version: string,
   io: VerifyCliIo,
 ): Promise<ExitCode> {
-  let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
-  if (flags.harness !== undefined) {
-    if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
-      io.stderr(
-        `Error: unknown harness "${flags.harness}". Expected one of: claude-code, codex, cursor, openclaw.\n`,
-      );
-      return EXIT_CODES.USAGE;
-    }
-    const target = flags.harness as HarnessId;
-    adapters = ALL_ADAPTERS.filter((a) => a.harness === target);
+  const harnessRes = resolveHarnessAdapters(flags.harness);
+  if (!harnessRes.ok) {
+    io.stderr(harnessRes.message);
+    return EXIT_CODES.USAGE;
   }
+  const adapters: readonly DiscoveryAdapter[] = harnessRes.adapters;
 
   let scopeFilter: ItemScope | "all" | undefined;
   if (flags.scope !== undefined) {

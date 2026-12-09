@@ -1,29 +1,25 @@
 import { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { type DiscoveredItem, EXIT_CODES, type ExitCode } from "../core/index.js";
 import {
-  type DiscoveredItem,
-  EXIT_CODES,
-  type ExitCode,
-  HARNESS_IDS,
-  type HarnessId,
-} from "../core/index.js";
-import {
-  ALL_ADAPTERS,
   type DiscoveryAdapter,
   discoverAll,
   discoverSkillAtDir,
+  inferSkillLayout,
   type SourceError,
 } from "../discovery/index.js";
 import { readLockfile } from "../lockfile/index.js";
 import { sanitizeText } from "../permissions/index.js";
 import {
   defaultManifestPath,
+  inspectQuarantineConsistency,
   quarantineItem,
   readQuarantineManifest,
   restoreItem,
 } from "../quarantine/index.js";
 import type { ParsedFlags } from "./args.js";
+import { resolveHarnessAdapters } from "./harness.js";
 
 export interface QuarantineCliIo {
   stdout: (text: string) => void;
@@ -63,10 +59,17 @@ function findDirectSkillIfPath(
     if (!existsSync(path.join(skillDir, "SKILL.md"))) {
       return undefined;
     }
-    const res = discoverSkillAtDir(skillDir, path.basename(skillDir), "claude-code", "project", {
-      homeDir,
-      projectRoot,
-    });
+    const layout = inferSkillLayout(skillDir, { homeDir, projectRoot });
+    const res = discoverSkillAtDir(
+      skillDir,
+      path.basename(skillDir),
+      layout.harness,
+      layout.scope,
+      {
+        homeDir,
+        projectRoot,
+      },
+    );
     return res.item;
   } catch {
     return undefined;
@@ -89,18 +92,12 @@ export async function runQuarantine(
   const now = io.now ? io.now() : new Date().toISOString();
   const reason = flags.reason ?? "";
 
-  const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
-  let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
-  if (flags.harness !== undefined) {
-    if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
-      io.stderr(
-        `Error: unknown harness "${flags.harness}". Expected one of: claude-code, codex, cursor, openclaw.\n`,
-      );
-      return EXIT_CODES.USAGE;
-    }
-    const targetHarness = flags.harness as HarnessId;
-    adapters = ALL_ADAPTERS.filter((a) => a.harness === targetHarness);
+  const harnessRes = resolveHarnessAdapters(flags.harness);
+  if (!harnessRes.ok) {
+    io.stderr(harnessRes.message);
+    return EXIT_CODES.USAGE;
   }
+  const adapters: readonly DiscoveryAdapter[] = harnessRes.adapters;
 
   let match: DiscoveredItem | undefined = findDirectSkillIfPath(target, homeDir, projectRoot);
   if (!match) {
@@ -219,22 +216,19 @@ export async function runDoctor(
   const now = io.now ? io.now() : new Date().toISOString();
   const nowMs = Date.parse(now);
 
-  const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
-  let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
-  if (flags.harness !== undefined) {
-    if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
-      io.stderr(
-        `Error: unknown harness "${flags.harness}". Expected one of: claude-code, codex, cursor, openclaw.\n`,
-      );
-      return EXIT_CODES.USAGE;
-    }
-    const targetHarness = flags.harness as HarnessId;
-    adapters = ALL_ADAPTERS.filter((a) => a.harness === targetHarness);
+  const harnessRes = resolveHarnessAdapters(flags.harness);
+  if (!harnessRes.ok) {
+    io.stderr(harnessRes.message);
+    return EXIT_CODES.USAGE;
   }
+  const adapters: readonly DiscoveryAdapter[] = harnessRes.adapters;
 
   const lockRes = readLockfile(lockfilePath);
   const manifestRes = readQuarantineManifest(manifestPath);
   const discovered = await discoverAll({ projectRoot, homeDir }, adapters);
+  const consistencyIssues = manifestRes.ok
+    ? inspectQuarantineConsistency(projectRoot, manifestRes.manifest)
+    : [];
 
   const lockStatus = !lockRes.exists
     ? { status: "missing" as const, path: lockfilePath }
@@ -297,7 +291,7 @@ export async function runDoctor(
   let exitCode: ExitCode = EXIT_CODES.CLEAN;
   if (lockStatus.status === "corrupt" || !manifestRes.ok) {
     exitCode = EXIT_CODES.USAGE;
-  } else if (discovered.errors.length > 0) {
+  } else if (discovered.errors.length > 0 || consistencyIssues.length > 0) {
     exitCode = EXIT_CODES.PARTIAL_FAILURE;
   }
 
@@ -318,6 +312,7 @@ export async function runDoctor(
             reason: e.reason,
             quarantinedAt: e.quarantinedAt,
           })),
+          consistencyIssues,
           snoozes,
           caveats: knownCaveats,
         },
@@ -358,6 +353,13 @@ export async function runDoctor(
   lines.push("", `Quarantined items (${manifestRes.manifest.entries.length}):`);
   for (const q of manifestRes.manifest.entries) {
     lines.push(`  - ${sanitizeText(q.id)} (${q.mechanism}) — restore: pinwarden restore ${q.id}`);
+  }
+
+  if (consistencyIssues.length > 0) {
+    lines.push("", `Quarantine consistency issues (${consistencyIssues.length}):`);
+    for (const issue of consistencyIssues) {
+      lines.push(`  ! ${sanitizeText(issue.message)}`);
+    }
   }
 
   lines.push("", `Snoozes (${snoozes.length}):`);

@@ -38,7 +38,8 @@ function scanCodexConfig(
     return;
   }
 
-  // `enabled = false` in [mcp_servers.<name>] disables the server in Codex.
+  // Verified: `enabled = false` in [mcp_servers.<name>] disables the server
+  // without removing it (openai/codex docs/config.md; ChatGPT Learn config reference).
   items.push(
     ...extractMcpItemsFromRecord(
       parsed.value.mcp_servers,

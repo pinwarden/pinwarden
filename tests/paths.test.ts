@@ -9,6 +9,7 @@ import {
   resolveConfigDir,
   tildePath,
 } from "../src/core/index.js";
+import { inferSkillLayout } from "../src/discovery/index.js";
 
 describe("EXIT_CODES & PinwardenError", () => {
   it("defines frozen contract exit codes", () => {
@@ -36,6 +37,41 @@ describe("EXIT_CODES & PinwardenError", () => {
     expectTypeOf<PermissionSurface["browser"]["confidence"]>().toEqualTypeOf<Confidence>();
     expectTypeOf<PermissionSurface["subprocess"]["confidence"]>().toEqualTypeOf<Confidence>();
     expectTypeOf<PermissionSurface["persistence"]["confidence"]>().toEqualTypeOf<Confidence>();
+  });
+});
+
+describe("inferSkillLayout", () => {
+  it("maps common skill directory layouts to harness and scope", () => {
+    const home = "/home/dev";
+    const project = "/work/app";
+    expect(
+      inferSkillLayout(`${project}/.cursor/skills/demo`, {
+        homeDir: home,
+        projectRoot: project,
+        platform: "linux",
+      }),
+    ).toEqual({ harness: "cursor", scope: "project" });
+    expect(
+      inferSkillLayout(`${home}/.openclaw/skills/demo`, {
+        homeDir: home,
+        projectRoot: project,
+        platform: "linux",
+      }),
+    ).toEqual({ harness: "openclaw", scope: "user" });
+    expect(
+      inferSkillLayout(`${project}/.agents/skills/demo`, {
+        homeDir: home,
+        projectRoot: project,
+        platform: "linux",
+      }),
+    ).toEqual({ harness: "codex", scope: "project" });
+    expect(
+      inferSkillLayout(`${home}/.claude/skills/demo`, {
+        homeDir: home,
+        projectRoot: project,
+        platform: "linux",
+      }),
+    ).toEqual({ harness: "claude-code", scope: "user" });
   });
 });
 

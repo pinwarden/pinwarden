@@ -7,19 +7,14 @@ import {
   renderPrComment,
   upsertStickyPrComment,
 } from "../ci/index.js";
-import {
-  EXIT_CODES,
-  type ExitCode,
-  HARNESS_IDS,
-  type HarnessId,
-  type ItemScope,
-} from "../core/index.js";
-import { ALL_ADAPTERS, type DiscoveryAdapter, discoverAll } from "../discovery/index.js";
+import { EXIT_CODES, type ExitCode, type ItemScope } from "../core/index.js";
+import { type DiscoveryAdapter, discoverAll } from "../discovery/index.js";
 import { buildLockfileItem, compareCodePoints, readLockfile } from "../lockfile/index.js";
 import { extractPermissions } from "../permissions/index.js";
 import { defaultManifestPath, readQuarantineManifest } from "../quarantine/index.js";
 import { verifyAgainstLockfile } from "../verify/index.js";
 import type { ParsedFlags } from "./args.js";
+import { resolveHarnessAdapters } from "./harness.js";
 
 export interface CiCliIo {
   stdout: (text: string) => void;
@@ -51,18 +46,12 @@ export async function runBadge(flags: ParsedFlags, io: CiCliIo): Promise<ExitCod
     return EXIT_CODES.USAGE;
   }
 
-  let adapters: readonly DiscoveryAdapter[] = ALL_ADAPTERS;
-  const VALID_HARNESSES = new Set<HarnessId>(HARNESS_IDS);
-  if (flags.harness !== undefined) {
-    if (!VALID_HARNESSES.has(flags.harness as HarnessId)) {
-      io.stderr(
-        `Error: unknown harness "${flags.harness}". Expected one of: claude-code, codex, cursor, openclaw.\n`,
-      );
-      return EXIT_CODES.USAGE;
-    }
-    const targetHarness = flags.harness as HarnessId;
-    adapters = ALL_ADAPTERS.filter((a) => a.harness === targetHarness);
+  const harnessRes = resolveHarnessAdapters(flags.harness);
+  if (!harnessRes.ok) {
+    io.stderr(harnessRes.message);
+    return EXIT_CODES.USAGE;
   }
+  const adapters: readonly DiscoveryAdapter[] = harnessRes.adapters;
 
   let scopeFilter: ItemScope | "all" | undefined;
   if (flags.scope !== undefined) {

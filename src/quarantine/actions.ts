@@ -9,6 +9,7 @@ import {
   defaultQuarantineDir,
   type QuarantineEntry,
   readQuarantineManifest,
+  withQuarantineManifestLock,
   writeFileAtomic,
   writeQuarantineManifest,
 } from "./manifest.js";
@@ -169,11 +170,48 @@ function setCodexMcpEnabled(
   return { ok: true, content: lines.join(eol), previousEnabled };
 }
 
+function appendManifestEntry(manifestPath: string, entry: QuarantineEntry): void {
+  const manifestRes = readQuarantineManifest(manifestPath);
+  if (!manifestRes.ok) {
+    throw new Error(manifestRes.error ?? "Invalid quarantine manifest");
+  }
+  if (manifestRes.manifest.entries.some((e) => e.id === entry.id)) {
+    throw new Error(`Item "${entry.id}" is already quarantined.`);
+  }
+  manifestRes.manifest.entries.push(entry);
+  writeQuarantineManifest(manifestPath, manifestRes.manifest);
+}
+
+function removeManifestEntry(manifestPath: string, entryId: string): void {
+  const manifestRes = readQuarantineManifest(manifestPath);
+  if (!manifestRes.ok) {
+    throw new Error(manifestRes.error ?? "Invalid quarantine manifest");
+  }
+  manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entryId);
+  writeQuarantineManifest(manifestPath, manifestRes.manifest);
+}
+
 export function quarantineItem(
   item: DiscoveredItem,
   ctx: QuarantineContext,
 ): QuarantineActionResult {
   const manifestPath = ctx.manifestPath ?? defaultManifestPath(ctx.projectRoot);
+
+  try {
+    return withQuarantineManifestLock(manifestPath, () =>
+      quarantineItemUnlocked(item, ctx, manifestPath),
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Quarantine failed";
+    return { ok: false, exitCode: EXIT_CODES.USAGE, message: msg };
+  }
+}
+
+function quarantineItemUnlocked(
+  item: DiscoveredItem,
+  ctx: QuarantineContext,
+  manifestPath: string,
+): QuarantineActionResult {
   const manifestRes = readQuarantineManifest(manifestPath);
   if (!manifestRes.ok) {
     return {
@@ -240,15 +278,30 @@ export function quarantineItem(
       quarantinedAt: ctx.now,
     };
 
+    // FS first, then manifest — crash mid-way leaves the skill disabled without a
+    // false "quarantined" assurance (doctor reports orphan quarantine dirs).
     const moveFn = ctx.moveDir ?? moveDirAtomicOrCopy;
-    manifestRes.manifest.entries.push(entry);
-    writeQuarantineManifest(manifestPath, manifestRes.manifest);
     try {
       moveFn(skillDir, quarantineRoot);
     } catch (err) {
-      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
-      writeQuarantineManifest(manifestPath, manifestRes.manifest);
       const msg = err instanceof Error ? err.message : "Failed to move skill directory";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
+
+    try {
+      appendManifestEntry(manifestPath, entry);
+    } catch (err) {
+      try {
+        moveFn(quarantineRoot, skillDir);
+      } catch {
+        const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
+        return {
+          ok: false,
+          exitCode: EXIT_CODES.USAGE,
+          message: `Quarantine partially applied: moved to ${quarantineRoot} but failed to write manifest (${msg}). Restore the directory manually or run pinwarden doctor.`,
+        };
+      }
+      const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
       return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
     }
 
@@ -276,11 +329,10 @@ export function quarantineItem(
         : path.join(ctx.homeDir, ".claude.json");
 
     let settingsObj: Record<string, unknown> = {};
+    let previousRaw: string | undefined;
     if (existsSync(settingsPath)) {
-      const parsed = parseStrictJson<Record<string, unknown>>(
-        readFileSync(settingsPath, "utf8"),
-        settingsPath,
-      );
+      previousRaw = readFileSync(settingsPath, "utf8");
+      const parsed = parseStrictJson<Record<string, unknown>>(previousRaw, settingsPath);
       if (!parsed.ok) {
         return {
           ok: false,
@@ -315,14 +367,30 @@ export function quarantineItem(
     };
 
     const writeCfgFn = ctx.writeConfig ?? writeFileAtomic;
-    manifestRes.manifest.entries.push(entry);
-    writeQuarantineManifest(manifestPath, manifestRes.manifest);
+    const nextContent = `${JSON.stringify(settingsObj, null, 2)}\n`;
     try {
-      writeCfgFn(settingsPath, `${JSON.stringify(settingsObj, null, 2)}\n`);
+      writeCfgFn(settingsPath, nextContent);
     } catch (err) {
-      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
-      writeQuarantineManifest(manifestPath, manifestRes.manifest);
       const msg = err instanceof Error ? err.message : "Failed to write Claude settings";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
+
+    try {
+      appendManifestEntry(manifestPath, entry);
+    } catch (err) {
+      try {
+        if (previousRaw !== undefined) {
+          writeCfgFn(settingsPath, previousRaw);
+        }
+      } catch {
+        const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
+        return {
+          ok: false,
+          exitCode: EXIT_CODES.USAGE,
+          message: `Quarantine partially applied: config updated but manifest write failed (${msg}).`,
+        };
+      }
+      const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
       return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
     }
 
@@ -371,14 +439,27 @@ export function quarantineItem(
     };
 
     const writeCfgFn = ctx.writeConfig ?? writeFileAtomic;
-    manifestRes.manifest.entries.push(entry);
-    writeQuarantineManifest(manifestPath, manifestRes.manifest);
     try {
       writeCfgFn(configPath, edit.content);
     } catch (err) {
-      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
-      writeQuarantineManifest(manifestPath, manifestRes.manifest);
       const msg = err instanceof Error ? err.message : "Failed to write Codex config";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
+
+    try {
+      appendManifestEntry(manifestPath, entry);
+    } catch (err) {
+      try {
+        writeCfgFn(configPath, rawToml);
+      } catch {
+        const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
+        return {
+          ok: false,
+          exitCode: EXIT_CODES.USAGE,
+          message: `Quarantine partially applied: config updated but manifest write failed (${msg}).`,
+        };
+      }
+      const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
       return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
     }
 
@@ -395,10 +476,8 @@ export function quarantineItem(
     if (!existsSync(configPath)) {
       return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config not found: ${configPath}` };
     }
-    const parsed = parseStrictJson<Record<string, unknown>>(
-      readFileSync(configPath, "utf8"),
-      configPath,
-    );
+    const previousRaw = readFileSync(configPath, "utf8");
+    const parsed = parseStrictJson<Record<string, unknown>>(previousRaw, configPath);
     if (!parsed.ok) {
       return {
         ok: false,
@@ -448,14 +527,27 @@ export function quarantineItem(
     };
 
     const writeCfgFn = ctx.writeConfig ?? writeFileAtomic;
-    manifestRes.manifest.entries.push(entry);
-    writeQuarantineManifest(manifestPath, manifestRes.manifest);
     try {
       writeCfgFn(configPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
     } catch (err) {
-      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
-      writeQuarantineManifest(manifestPath, manifestRes.manifest);
       const msg = err instanceof Error ? err.message : "Failed to write Cursor config";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
+
+    try {
+      appendManifestEntry(manifestPath, entry);
+    } catch (err) {
+      try {
+        writeCfgFn(configPath, previousRaw);
+      } catch {
+        const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
+        return {
+          ok: false,
+          exitCode: EXIT_CODES.USAGE,
+          message: `Quarantine partially applied: config updated but manifest write failed (${msg}).`,
+        };
+      }
+      const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
       return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
     }
 
@@ -485,10 +577,8 @@ export function quarantineItem(
     if (!existsSync(configPath)) {
       return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Config not found: ${configPath}` };
     }
-    const parsed = parseStrictJson<Record<string, unknown>>(
-      readFileSync(configPath, "utf8"),
-      configPath,
-    );
+    const previousRaw = readFileSync(configPath, "utf8");
+    const parsed = parseStrictJson<Record<string, unknown>>(previousRaw, configPath);
     if (!parsed.ok) {
       return {
         ok: false,
@@ -534,14 +624,27 @@ export function quarantineItem(
     };
 
     const writeCfgFn = ctx.writeConfig ?? writeFileAtomic;
-    manifestRes.manifest.entries.push(entry);
-    writeQuarantineManifest(manifestPath, manifestRes.manifest);
     try {
       writeCfgFn(configPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
     } catch (err) {
-      manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
-      writeQuarantineManifest(manifestPath, manifestRes.manifest);
       const msg = err instanceof Error ? err.message : "Failed to write Antigravity config";
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
+    }
+
+    try {
+      appendManifestEntry(manifestPath, entry);
+    } catch (err) {
+      try {
+        writeCfgFn(configPath, previousRaw);
+      } catch {
+        const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
+        return {
+          ok: false,
+          exitCode: EXIT_CODES.USAGE,
+          message: `Quarantine partially applied: config updated but manifest write failed (${msg}).`,
+        };
+      }
+      const msg = err instanceof Error ? err.message : "Failed to write quarantine manifest";
       return { ok: false, exitCode: EXIT_CODES.USAGE, message: `Quarantine aborted: ${msg}` };
     }
 
@@ -565,6 +668,22 @@ export function restoreItem(
   ctx: Omit<QuarantineContext, "reason">,
 ): QuarantineActionResult {
   const manifestPath = ctx.manifestPath ?? defaultManifestPath(ctx.projectRoot);
+
+  try {
+    return withQuarantineManifestLock(manifestPath, () =>
+      restoreItemUnlocked(targetIdOrName, ctx, manifestPath),
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Restore failed";
+    return { ok: false, exitCode: EXIT_CODES.USAGE, message: msg };
+  }
+}
+
+function restoreItemUnlocked(
+  targetIdOrName: string,
+  _ctx: Omit<QuarantineContext, "reason">,
+  manifestPath: string,
+): QuarantineActionResult {
   const manifestRes = readQuarantineManifest(manifestPath);
   if (!manifestRes.ok) {
     return {
@@ -598,31 +717,39 @@ export function restoreItem(
   }
 
   const warnings: string[] = [];
+  let alreadyRestored = false;
 
   if (entry.mechanism === "move-skill-dir") {
-    if (!entry.quarantinedPath || !existsSync(entry.quarantinedPath)) {
+    const qExists = Boolean(entry.quarantinedPath && existsSync(entry.quarantinedPath));
+    const origExists = existsSync(entry.originalPath);
+
+    if (!qExists && origExists) {
+      // Crash after restore move (or external restore): clear stale manifest.
+      alreadyRestored = true;
+      warnings.push(
+        `Quarantine directory missing; treating "${entry.id}" as already restored and clearing the manifest entry.`,
+      );
+    } else if (!qExists) {
       return {
         ok: false,
         exitCode: EXIT_CODES.USAGE,
         message: `Quarantined directory missing: ${entry.quarantinedPath ?? "unknown"}`,
       };
-    }
-    if (existsSync(entry.originalPath)) {
+    } else if (origExists) {
       return {
         ok: false,
         exitCode: EXIT_CODES.USAGE,
         message: `Conflict: "${entry.originalPath}" already exists. Refusing to overwrite; both copies preserved.`,
       };
-    }
+    } else {
+      moveDirAtomicOrCopy(entry.quarantinedPath as string, entry.originalPath);
 
-    moveDirAtomicOrCopy(entry.quarantinedPath, entry.originalPath);
-
-    // Verify hash after restore using full skill file list
-    const hashed = hashSkillDirectory(entry.originalPath, entry.files ?? ["SKILL.md"]);
-    if (hashed.contentHash !== entry.contentHash) {
-      warnings.push(
-        `Warning: skill hash changed while quarantined (expected ${entry.contentHash.slice(0, 19)}, got ${hashed.contentHash.slice(0, 19)}).`,
-      );
+      const hashed = hashSkillDirectory(entry.originalPath, entry.files ?? ["SKILL.md"]);
+      if (hashed.contentHash !== entry.contentHash) {
+        warnings.push(
+          `Warning: skill hash changed while quarantined (expected ${entry.contentHash.slice(0, 19)}, got ${hashed.contentHash.slice(0, 19)}).`,
+        );
+      }
     }
   } else if (entry.mechanism === "claude-disabled-list") {
     const cfgPath = entry.configPath;
@@ -637,12 +764,19 @@ export function restoreItem(
         message: `Cannot restore into malformed config "${cfgPath}" (${parsed.error.message}).`,
       };
     }
-    if (!entry.wasInDisabledList && Array.isArray(parsed.value.disabledMcpjsonServers)) {
-      parsed.value.disabledMcpjsonServers = parsed.value.disabledMcpjsonServers.filter(
-        (x) => x !== entry.name,
+    const list = Array.isArray(parsed.value.disabledMcpjsonServers)
+      ? parsed.value.disabledMcpjsonServers.filter((x): x is string => typeof x === "string")
+      : [];
+    const stillDisabled = list.includes(entry.name);
+    if (!entry.wasInDisabledList && stillDisabled) {
+      parsed.value.disabledMcpjsonServers = list.filter((x) => x !== entry.name);
+      writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
+    } else if (!entry.wasInDisabledList && !stillDisabled) {
+      alreadyRestored = true;
+      warnings.push(
+        `Config already restored for "${entry.name}"; clearing stale quarantine manifest entry.`,
       );
     }
-    writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
   } else if (entry.mechanism === "codex-enabled-false") {
     const cfgPath = entry.configPath;
     if (!cfgPath || !existsSync(cfgPath)) {
@@ -658,11 +792,18 @@ export function restoreItem(
       };
     }
     const target = entry.previousEnabled === undefined ? "remove" : entry.previousEnabled;
-    const edit = setCodexMcpEnabled(rawToml, entry.name, target);
-    if (!edit.ok) {
-      return { ok: false, exitCode: EXIT_CODES.USAGE, message: edit.error };
+    const probe = setCodexMcpEnabled(rawToml, entry.name, target);
+    if (!probe.ok) {
+      return { ok: false, exitCode: EXIT_CODES.USAGE, message: probe.error };
     }
-    writeFileAtomic(cfgPath, edit.content);
+    if (probe.content === rawToml) {
+      alreadyRestored = true;
+      warnings.push(
+        `Codex config already restored for "${entry.name}"; clearing stale quarantine manifest entry.`,
+      );
+    } else {
+      writeFileAtomic(cfgPath, probe.content);
+    }
   } else if (entry.mechanism === "cursor-backup-remove") {
     const cfgPath = entry.configPath;
     if (!cfgPath || !existsSync(cfgPath)) {
@@ -678,31 +819,31 @@ export function restoreItem(
     }
     const mcpServers = (parsed.value.mcpServers as Record<string, unknown> | undefined) ?? {};
     if (Object.hasOwn(mcpServers, entry.name)) {
-      return {
-        ok: false,
-        exitCode: EXIT_CODES.USAGE,
-        message: `Conflict: "${entry.name}" already exists in ${cfgPath}. Refusing to overwrite.`,
-      };
-    }
-    if (!entry.backedUpEntry) {
-      return {
-        ok: false,
-        exitCode: EXIT_CODES.USAGE,
-        message: `No backed-up entry found in manifest for "${entry.id}".`,
-      };
-    }
-    parsed.value.mcpServers = { ...mcpServers, [entry.name]: entry.backedUpEntry };
-    writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
+      alreadyRestored = true;
+      warnings.push(
+        `Cursor MCP "${entry.name}" already present in config; clearing stale quarantine manifest entry.`,
+      );
+    } else {
+      if (!entry.backedUpEntry) {
+        return {
+          ok: false,
+          exitCode: EXIT_CODES.USAGE,
+          message: `No backed-up entry found in manifest for "${entry.id}".`,
+        };
+      }
+      parsed.value.mcpServers = { ...mcpServers, [entry.name]: entry.backedUpEntry };
+      writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
 
-    if (entry.redactedEnvKeys && entry.redactedEnvKeys.length > 0) {
-      warnings.push(
-        `Restored "${entry.name}"; literal env value(s) for [${entry.redactedEnvKeys.join(", ")}] were redacted during quarantine and must be re-entered (or use \${env:KEY}).`,
-      );
-    }
-    if (entry.redactedHeaderKeys && entry.redactedHeaderKeys.length > 0) {
-      warnings.push(
-        `Restored "${entry.name}"; literal header value(s) for [${entry.redactedHeaderKeys.join(", ")}] were redacted during quarantine and must be re-entered (or use \${env:KEY}).`,
-      );
+      if (entry.redactedEnvKeys && entry.redactedEnvKeys.length > 0) {
+        warnings.push(
+          `Restored "${entry.name}"; literal env value(s) for [${entry.redactedEnvKeys.join(", ")}] were redacted during quarantine and must be re-entered (or use \${env:KEY}).`,
+        );
+      }
+      if (entry.redactedHeaderKeys && entry.redactedHeaderKeys.length > 0) {
+        warnings.push(
+          `Restored "${entry.name}"; literal header value(s) for [${entry.redactedHeaderKeys.join(", ")}] were redacted during quarantine and must be re-entered (or use \${env:KEY}).`,
+        );
+      }
     }
   } else if (entry.mechanism === "antigravity-disabled-flag") {
     const cfgPath = entry.configPath;
@@ -732,21 +873,34 @@ export function restoreItem(
       };
     }
     const serverObj = rawServer as Record<string, unknown>;
-    if (entry.previousEnabled === undefined) {
+    const desiredDisabled =
+      entry.previousEnabled === undefined ? undefined : !entry.previousEnabled;
+    const matchesDesired =
+      desiredDisabled === undefined
+        ? !Object.hasOwn(serverObj, "disabled")
+        : serverObj.disabled === desiredDisabled;
+    if (matchesDesired) {
+      alreadyRestored = true;
+      warnings.push(
+        `Antigravity MCP "${entry.name}" already restored; clearing stale quarantine manifest entry.`,
+      );
+    } else if (entry.previousEnabled === undefined) {
       delete serverObj.disabled;
+      writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
     } else {
       serverObj.disabled = !entry.previousEnabled;
+      writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
     }
-    writeFileAtomic(cfgPath, `${JSON.stringify(parsed.value, null, 2)}\n`);
   }
 
-  manifestRes.manifest.entries = manifestRes.manifest.entries.filter((e) => e.id !== entry.id);
-  writeQuarantineManifest(manifestPath, manifestRes.manifest);
+  removeManifestEntry(manifestPath, entry.id);
 
   return {
     ok: true,
     exitCode: EXIT_CODES.CLEAN,
-    message: `Restored ${entry.id}`,
+    message: alreadyRestored
+      ? `Cleared stale quarantine entry ${entry.id}`
+      : `Restored ${entry.id}`,
     entry,
     ...(warnings.length > 0 ? { warnings } : {}),
   };

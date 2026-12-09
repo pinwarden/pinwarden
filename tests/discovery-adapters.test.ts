@@ -53,7 +53,7 @@ describe("harness discovery adapters", () => {
     expect(JSON.stringify(res)).not.toContain("REPLACE_ME");
   });
 
-  it("discovers Codex skill, MCP server, and TODO-VERIFY disabled entry from fixture", () => {
+  it("discovers Codex skill, MCP server, and disabled (enabled=false) entry from fixture", () => {
     const res = codexAdapter.discover({
       projectRoot: path.join(HARNESS_FIXTURES, "codex"),
     });

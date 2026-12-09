@@ -1,8 +1,27 @@
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../src/cli/args.js";
 import { type CliIo, run } from "../src/cli/index.js";
 import { EXIT_CODES } from "../src/core/index.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
 
 function createTestIo(): { io: CliIo; getStdout: () => string; getStderr: () => string } {
   let out = "";
@@ -117,7 +136,7 @@ describe("CLI run()", () => {
       ]) {
         expect(out).toContain(cmd);
       }
-      expect(out).toContain("not yet implemented");
+      expect(out).toContain("no-op when already current");
     }
   });
 
@@ -161,13 +180,30 @@ describe("CLI run()", () => {
     expect(getStderr()).toContain("--help");
   });
 
-  it("exits 2 with clear message for known-but-unimplemented command", async () => {
+  it("runs update as a successful no-op when lockfile is current, or usage when missing", async () => {
+    const missing = createTestIo();
+    expect(await run(["update", "--project", makeTempDir("pw-upd-missing-")], missing.io)).toBe(
+      EXIT_CODES.USAGE,
+    );
+    expect(missing.getStderr()).toContain("no lockfile");
+
+    const proj = makeTempDir("pw-upd-ok-");
+    const home = makeTempDir("pw-upd-ok-home-");
+    mkdirSync(path.join(proj, ".cursor", "skills", "demo"), { recursive: true });
+    writeFileSync(
+      path.join(proj, ".cursor", "skills", "demo", "SKILL.md"),
+      "---\nname: demo\n---\nRead local notes.\n",
+      "utf8",
+    );
+    expect(await run(["init", "--yes", "--project", proj, "--home", home], createTestIo().io)).toBe(
+      EXIT_CODES.CLEAN,
+    );
+
     const { io, getStdout, getStderr } = createTestIo();
-    const code = await run(["update"], io);
-    expect(code).toBe(EXIT_CODES.USAGE);
-    expect(getStdout()).toBe("");
-    expect(getStderr()).toContain("update");
-    expect(getStderr()).toContain("not implemented yet");
+    const code = await run(["update", "--project", proj], io);
+    expect(code).toBe(EXIT_CODES.CLEAN);
+    expect(getStderr()).toBe("");
+    expect(getStdout()).toContain("already at lockfileVersion");
   });
 
   it("handles -- separator sensibly", async () => {

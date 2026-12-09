@@ -47,7 +47,7 @@ export function readLockfile(lockfilePath: string): ReadLockfileResult {
     return {
       exists: true,
       ok: false,
-      error: `Unsupported lockfileVersion ${version} (supported: ${LOCKFILE_VERSION}). Upgrade pinwarden or run pinwarden update once available.`,
+      error: `Unsupported lockfileVersion ${version} (supported: ${LOCKFILE_VERSION}). Upgrade pinwarden, or run pinwarden update if a migration is available.`,
     };
   }
 

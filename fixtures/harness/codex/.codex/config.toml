@@ -10,7 +10,8 @@ WEATHER_API_KEY = "REPLACE_ME"
 [mcp_servers.disabled-notes-mcp]
 command = "node"
 args = ["./inert-notes-mcp.js"]
-# TODO-VERIFY: confirm Codex TOML disable key (enabled = false) against official openai/codex docs
+# Verified: mcp_servers.<name>.enabled = false disables without removing config
+# (openai/codex docs/config.md + ChatGPT Learn config reference).
 enabled = false
 
 [[skills.config]]

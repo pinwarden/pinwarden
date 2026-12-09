@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -14,8 +15,11 @@ import { type CliIo, run } from "../src/cli/index.js";
 import { EXIT_CODES } from "../src/core/index.js";
 import {
   defaultManifestPath,
+  inspectQuarantineConsistency,
   quarantineItem,
   readQuarantineManifest,
+  restoreItem,
+  writeQuarantineManifest,
 } from "../src/quarantine/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -483,6 +487,168 @@ describe("quarantine, restore, and doctor", () => {
         createTestIo().io,
       ),
     ).toBe(EXIT_CODES.CLEAN);
+    expect(readFileSync(tomlPath, "utf8")).toBe(orig);
+  });
+
+  it("quarantines and restores OpenClaw skills; refuses automated MCP quarantine", async () => {
+    const proj = makeTempDir("pw-q-oc-");
+    const home = makeTempDir("pw-q-oc-home-");
+    cpSync(path.join(HARNESS_FIXTURES, "openclaw"), path.join(home, ".openclaw"), {
+      recursive: true,
+    });
+    const skillDir = path.join(home, ".openclaw", "skills", "weather-helper");
+    const originalBytes = readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+
+    expect(
+      await run(
+        [
+          "quarantine",
+          "skill:openclaw:user:weather-helper",
+          "--reason",
+          "oc skill",
+          "--project",
+          proj,
+          "--home",
+          home,
+        ],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+    expect(existsSync(skillDir)).toBe(false);
+
+    expect(
+      await run(
+        ["restore", "skill:openclaw:user:weather-helper", "--project", proj, "--home", home],
+        createTestIo().io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+    expect(readFileSync(path.join(skillDir, "SKILL.md"), "utf8")).toBe(originalBytes);
+
+    const mcpIo = createTestIo();
+    expect(
+      await run(
+        [
+          "quarantine",
+          "mcp-server:openclaw:user:weather-mcp",
+          "--reason",
+          "manual",
+          "--project",
+          proj,
+          "--home",
+          home,
+        ],
+        mcpIo.io,
+      ),
+    ).toBe(EXIT_CODES.USAGE);
+    expect(mcpIo.getStderr()).toContain("not automated");
+    expect(mcpIo.getStderr()).toContain("openclaw.json");
+  });
+
+  it("infers cursor harness for path-based quarantine and clears stale restore entries", async () => {
+    const proj = makeTempDir("pw-q-path-");
+    const home = makeTempDir("pw-q-path-home-");
+    const skillDir = path.join(proj, ".cursor", "skills", "path-demo");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: path-demo\n---\nRead ~/a.json\n",
+      "utf8",
+    );
+
+    const qIo = createTestIo();
+    expect(
+      await run(
+        ["quarantine", skillDir, "--reason", "path", "--project", proj, "--home", home],
+        qIo.io,
+      ),
+    ).toBe(EXIT_CODES.CLEAN);
+    expect(qIo.getStdout()).toContain("skill:cursor:project:path-demo");
+    expect(existsSync(skillDir)).toBe(false);
+
+    // Simulate crash after restore move: skill back, manifest still lists entry.
+    const qPath = path.join(proj, ".pinwarden", "quarantine", "skill_cursor_project_path-demo");
+    expect(existsSync(qPath)).toBe(true);
+    mkdirSync(path.dirname(skillDir), { recursive: true });
+    renameSync(qPath, skillDir);
+
+    const stale = restoreItem("skill:cursor:project:path-demo", {
+      projectRoot: proj,
+      homeDir: home,
+      now: "2026-12-08T12:00:00Z",
+    });
+    expect(stale.ok).toBe(true);
+    expect(stale.message).toContain("Cleared stale");
+    expect(readQuarantineManifest(defaultManifestPath(proj)).manifest.entries).toEqual([]);
+  });
+
+  it("reports orphan quarantine dirs when FS moved but manifest missing", () => {
+    const proj = makeTempDir("pw-q-orphan-");
+    const home = makeTempDir("pw-q-orphan-home-");
+    const skillDir = path.join(proj, ".cursor", "skills", "orphan");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: orphan\n---\nx\n", "utf8");
+
+    const res = quarantineItem(
+      {
+        id: "skill:cursor:project:orphan",
+        kind: "skill",
+        harness: "cursor",
+        name: "orphan",
+        scope: "project",
+        source: path.join(skillDir, "SKILL.md"),
+        files: ["SKILL.md"],
+      },
+      {
+        projectRoot: proj,
+        homeDir: home,
+        now: "2026-12-08T12:00:00Z",
+        reason: "orphan test",
+      },
+    );
+    expect(res.ok).toBe(true);
+
+    // Simulate crash window inverse of old bug: wipe manifest after successful move.
+    writeQuarantineManifest(defaultManifestPath(proj), { manifestVersion: 1, entries: [] });
+    const issues = inspectQuarantineConsistency(proj, {
+      manifestVersion: 1,
+      entries: [],
+    });
+    expect(issues.some((i) => i.kind === "orphan-quarantine-dir")).toBe(true);
+  });
+
+  it("rolls back config write when Codex quarantine manifest append fails after config edit", () => {
+    const proj = makeTempDir("pw-q-cfg-rb-");
+    const home = makeTempDir("pw-q-cfg-rb-home-");
+    mkdirSync(path.join(proj, ".codex"), { recursive: true });
+    const tomlPath = path.join(proj, ".codex", "config.toml");
+    const orig = '[mcp_servers.demo]\ncommand = "node"\nargs = ["./a.js"]\n';
+    writeFileSync(tomlPath, orig, "utf8");
+
+    // Pre-create an invalid lock by holding... instead force append failure via read-only
+    // destination: writeConfig succeeds, then we inject a second write that fails by
+    // using a broken manifest path parent that becomes a file mid-flight — simpler:
+    // use writeConfig that succeeds, then make manifestPath a directory so write fails.
+    const badManifest = path.join(proj, ".pinwarden", "quarantine.json");
+    mkdirSync(badManifest, { recursive: true });
+
+    const res = quarantineItem(
+      {
+        id: "mcp:codex:project:demo",
+        kind: "mcp-server",
+        harness: "codex",
+        name: "demo",
+        scope: "project",
+        source: tomlPath,
+      },
+      {
+        projectRoot: proj,
+        homeDir: home,
+        now: "2026-12-08T12:00:00Z",
+        reason: "rb",
+        manifestPath: badManifest,
+      },
+    );
+    expect(res.ok).toBe(false);
     expect(readFileSync(tomlPath, "utf8")).toBe(orig);
   });
 });

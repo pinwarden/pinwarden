@@ -109,6 +109,45 @@ function collectRelativeFiles(rootDir: string, currentDir: string, out: string[]
   }
 }
 
+/**
+ * Infers harness + scope from a skill directory layout when the user passes a
+ * filesystem path. Shared `.agents/skills` defaults to Codex (also used by
+ * Antigravity); prefer discovery-by-id when both matter.
+ */
+export function inferSkillLayout(
+  skillDir: string,
+  options: { homeDir: string; projectRoot: string; platform?: NodeJS.Platform | undefined },
+): { harness: HarnessId; scope: ItemScope } {
+  const norm = normalizePath(skillDir);
+  const home = normalizePath(options.homeDir);
+  const caseInsensitive = (options.platform ?? process.platform) === "win32";
+  const cmp = caseInsensitive ? norm.toLowerCase() : norm;
+  const homeCmp = caseInsensitive ? home.toLowerCase() : home;
+  const underHome = homeCmp !== "" && (cmp === homeCmp || cmp.startsWith(`${homeCmp}/`));
+  const scope: ItemScope = underHome ? "user" : "project";
+
+  if (/(?:^|\/)\.claude\/skills(?:\/|$)/.test(cmp)) {
+    return { harness: "claude-code", scope };
+  }
+  if (/(?:^|\/)\.cursor\/skills(?:\/|$)/.test(cmp)) {
+    return { harness: "cursor", scope };
+  }
+  if (/(?:^|\/)\.openclaw(?:\/|$)/.test(cmp)) {
+    return { harness: "openclaw", scope: "user" };
+  }
+  if (/(?:^|\/)\.gemini\/(?:antigravity(?:-cli)?|config)\/skills(?:\/|$)/.test(cmp)) {
+    return { harness: "antigravity", scope: "user" };
+  }
+  if (/(?:^|\/)\.agent\/skills(?:\/|$)/.test(cmp)) {
+    return { harness: "antigravity", scope };
+  }
+  if (/(?:^|\/)\.agents\/skills(?:\/|$)/.test(cmp)) {
+    return { harness: "codex", scope };
+  }
+
+  return { harness: "claude-code", scope };
+}
+
 export function discoverSkillAtDir(
   skillDir: string,
   fallbackName: string,

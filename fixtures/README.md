@@ -14,14 +14,14 @@ All files under `fixtures/` are **inert test data** for discovery, permission ex
 
 | Path | Purpose | Tests / Stage |
 |---|---|---|
-| `fixtures/harness/claude-code/` | `.mcp.json`, `.claude/settings.json` (with `disabledMcpjsonServers` and a benign hook), `.claude/skills/weather-helper/SKILL.md` | Discovery, permission extraction, disable round-trip |
-| `fixtures/harness/codex/` | `.codex/config.toml` (TOML MCP server, disabled entry, `[[skills.config]]`), `.agents/skills/weather-helper/SKILL.md` | Discovery (TOML), permission extraction, disable round-trip |
-| `fixtures/harness/cursor/` | `.cursor/mcp.json`, `.cursor/skills/weather-helper/SKILL.md`, `.cursor/rules/example.mdc` | Discovery, permission extraction |
-| `fixtures/harness/openclaw/` | `openclaw.json` (JSON5 with `//` comment and trailing commas, enabled/disabled skills, MCP server), `skills/weather-helper/SKILL.md` | Discovery (JSON5), permission extraction, disable round-trip |
+| `fixtures/harness/claude-code/` | `.mcp.json`, `.claude/settings.json` (with `disabledMcpjsonServers` and a benign hook), `.claude/skills/weather-helper/SKILL.md` | Discovery, permission extraction, MCP disable round-trip |
+| `fixtures/harness/codex/` | `.codex/config.toml` (TOML MCP server, `enabled = false` entry, `[[skills.config]]`), `.agents/skills/weather-helper/SKILL.md` | Discovery (TOML), permission extraction, MCP `enabled = false` quarantine/restore |
+| `fixtures/harness/cursor/` | `.cursor/mcp.json`, `.cursor/skills/weather-helper/SKILL.md`, `.cursor/rules/example.mdc` | Discovery, permission extraction, MCP backup-and-remove quarantine |
+| `fixtures/harness/openclaw/` | `openclaw.json` (JSON5 with `//` comment and trailing commas, enabled/disabled skills, MCP server), `skills/weather-helper/SKILL.md` | Discovery (JSON5), permission extraction; MCP quarantine is manual (CLI refuses automated JSON5 edit) |
+| `fixtures/harness/antigravity/` | `.agents/skills/`, `.agents/mcp_config.json`, hooks/rules | Discovery, `disabled: true` MCP quarantine, shared `.agents/skills` with Codex |
 | `fixtures/demo/weather-helper-v1/` | Benign baseline skill (local file read only) | Baseline scan, approve, demo |
 | `fixtures/demo/weather-helper-v2/` | Same skill with inert permission escalation (`sh`, `uploads.example.invalid`, `~/.aws/credentials`) | Permission diff (`permission-expanded`), quarantine/restore, demo |
 
 ## Open `TODO-VERIFY` Items
 
-- **Codex disable key:** `fixtures/harness/codex/.codex/config.toml` uses `enabled = false` under `[mcp_servers.disabled-notes-mcp]`. Confirm the exact disable key against official `openai/codex` docs/schema before implementing Codex quarantine/disable handling.
-- **OpenClaw JSON5 & MCP schema:** `fixtures/harness/openclaw/openclaw.json` uses JSON5 comments/trailing commas and `mcp.servers` per OpenClaw docs; confirm any edge-case keys (such as `config/mcporter.json` sync) when implementing the OpenClaw adapter.
+- **OpenClaw project sync:** `config/mcporter.json` project-level sync format is unverified; OpenClaw discovery remains user/home-only until confirmed.

@@ -8,6 +8,7 @@ import { runDemo } from "./demo.js";
 import { runInitOrApprove } from "./lock.js";
 import { runDoctor, runQuarantine, runRestore } from "./quarantine.js";
 import { runScan } from "./scan.js";
+import { runUpdate } from "./update.js";
 import { runSnooze, runVerifyOrDiff } from "./verify.js";
 
 export interface CliIo {
@@ -37,7 +38,7 @@ const COMMANDS: readonly { name: string; summary: string }[] = [
   { name: "badge", summary: "Generate a static SVG status badge from pinwarden.lock" },
   { name: "pr-comment", summary: "CI helper: render/update sticky PR comment from verify JSON" },
   { name: "demo", summary: "Run an offline, self-contained rug-pull walkthrough in a temp dir" },
-  { name: "update", summary: "Migrate pinwarden.lock format version (not yet implemented)" },
+  { name: "update", summary: "Migrate pinwarden.lock format version (no-op when already current)" },
 ];
 
 const COMMAND_ALLOWED_FLAGS: Record<string, ReadonlySet<FlagName>> = {
@@ -103,9 +104,8 @@ const COMMAND_ALLOWED_FLAGS: Record<string, ReadonlySet<FlagName>> = {
   ]),
   "pr-comment": new Set(["noColor"]),
   demo: new Set(["keep", "noColor"]),
+  update: new Set(["lockfile", "project", "home", "json", "noColor"]),
 };
-
-const UNIMPLEMENTED_COMMANDS = new Set(["update"]);
 
 function readPackageVersion(): string {
   const pkgUrl = new URL("../../package.json", import.meta.url);
@@ -248,9 +248,8 @@ export async function run(argv: readonly string[], io: CliIo = DEFAULT_IO): Prom
     return runDemo(parsed.flags, io);
   }
 
-  if (UNIMPLEMENTED_COMMANDS.has(command)) {
-    io.stderr(`pinwarden ${command}: not implemented yet (pre-release)\n`);
-    return EXIT_CODES.USAGE;
+  if (command === "update") {
+    return runUpdate(parsed.flags, io);
   }
 
   io.stderr(`Error: unknown command "${command}"\nRun "pinwarden --help" for usage.\n`);

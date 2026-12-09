@@ -94,7 +94,11 @@ Run an offline, self-contained rug-pull walkthrough (`scan` → `init` → `veri
 
 ### `update`
 
-Planned command to migrate `pinwarden.lock` format versions (not yet implemented; `lockfileVersion: 1` is the only version).
+Migrate `pinwarden.lock` format versions. `lockfileVersion: 1` is current; when the lockfile is already at the supported version this command is a successful no-op. Newer lockfiles require upgrading pinwarden; older versions with no migration path error with exit `2`.
+
+- `--lockfile <path>` — lockfile path (default: `./pinwarden.lock`)
+- `--project <path>` — project root used to resolve the default lockfile path
+- `--json` — machine-readable status
 
 ## Exit Codes
 
